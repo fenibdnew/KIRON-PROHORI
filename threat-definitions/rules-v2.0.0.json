@@ -1,0 +1,40 @@
+{
+  "bundleVersion": "2026.12.08-v2.0.0",
+  "malwareSha256Hashes": [
+    "275a021bbfb6489e54d471899f7db9d1663fc695ec2fe2a2c4538aabf651fd0f"
+  ],
+  "customYaraRules": [
+    {
+      "ruleId": "KP-LIVE-USB-001",
+      "detectionName": "Worm.USB.ShortcutAutorun.LNK",
+      "severity": 3,
+      "requiredLiterals": ["wscript.exe", "attrib +h +s"],
+      "description": "Detects USB shortcut worms that hide legitimate folders and launch VBScript/JS payloads.",
+      "riskScore0To100": 94
+    },
+    {
+      "ruleId": "KP-LIVE-CLICKFIX-002",
+      "detectionName": "Trojan.ClickFix.PowerShellDropper",
+      "severity": 3,
+      "requiredLiterals": ["mshta http", "powershell"],
+      "description": "Detects clipboard-hijacking ClickFix PowerShell/MSHTA downloaders.",
+      "riskScore0To100": 95
+    },
+    {
+      "ruleId": "KP-LIVE-STEALER-003",
+      "detectionName": "Stealer.BrowserCredential.Dump",
+      "severity": 3,
+      "requiredLiterals": ["Login Data", "Local State", "CryptUnprotectData"],
+      "description": "Detects infostealer routines targeting Chromium/Edge saved credentials and cookies.",
+      "riskScore0To100": 93
+    }
+  ],
+  "defeatedThreatFamilies": [
+    "USB Shortcut Worms (.lnk / Autorun.inf / VBScript)",
+    "PowerShell ClickFix & MSHTA Clipboard Droppers",
+    "Browser Credential & Cookie Infostealers (Lumma / RedLine patterns)",
+    "File-Encrypting Ransomware & Canary-Tamper Behaviors",
+    "Phishing & Fake Banking / Login Domains",
+    "Double-Extension Fake Invoice/PDF Executables"
+  ]
+}

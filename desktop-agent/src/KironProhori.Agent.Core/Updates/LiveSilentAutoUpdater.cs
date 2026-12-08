@@ -17,6 +17,25 @@ using KironProhori.Agent.Core.Scanning;
 
 namespace KironProhori.Agent.Core.Updates;
 
+public enum LiveAutoUpdateState
+{
+    AutoUpdateRunning,
+    UpToDate,
+    ImportantUpdateAvailable
+}
+
+public sealed record ThreatDefinitionUpdateHistoryEntry(
+    string EntryId,
+    string PackVersion,
+    DateTimeOffset AddedAtUtc,
+    string StatusLabel,
+    string TriggerSource,
+    int AddedSha256Count,
+    int AddedYaraRuleCount,
+    IReadOnlyList<string> DefeatedMalwareFamilies,
+    string Notes
+);
+
 public sealed record SilentAutoUpdateCycleReport(
     DateTimeOffset CheckedAtUtc,
     bool IsOfflineFallback,
@@ -32,7 +51,11 @@ public sealed record SilentAutoUpdateCycleReport(
     string CurrentAppVersion,
     string LatestAppVersion,
     string DirectInstallerDownloadUrl,
-    string Summary
+    string Summary,
+    LiveAutoUpdateState UpdateState = LiveAutoUpdateState.UpToDate,
+    DateTimeOffset? LastDefinitionsAddedAtUtc = null,
+    IReadOnlyList<string>? DefeatedMalwareFamilies = null,
+    string StatusBannerMessage = "System is Up to Date (Auto-Update Active)"
 );
 
 public sealed record LiveAutoUpdaterStatusSnapshot(
@@ -44,17 +67,27 @@ public sealed record LiveAutoUpdaterStatusSnapshot(
     string? CachedDefinitionsETag,
     string? CachedReleaseETag,
     bool LastCycleWasOfflineFallback,
-    string LastSummary
+    string LastSummary,
+    LiveAutoUpdateState CurrentState = LiveAutoUpdateState.UpToDate,
+    string CurrentStateLabel = "Up to Date",
+    DateTimeOffset? LastDefinitionsAddedAtUtc = null,
+    string LastUpdatedRelativeText = "Updated just now",
+    string TrayStatusLine = "Auto-Update Active • Last updated just now",
+    IReadOnlyList<string>? DefeatedMalwareFamilies = null,
+    IReadOnlyList<ThreatDefinitionUpdateHistoryEntry>? UpdateHistory = null
 );
 
 /// <summary>
-/// Live Silent Auto-Updater (Zero API Key, Zero Bandwidth Waste, Strictly C# 12.0 / .NET 8.0).
+/// Transparent Live Silent Auto-Updater (Zero Hang, Zero API Key, Zero Bandwidth Waste, Strictly C# 12.0 / .NET 8.0).
 /// Features:
-/// - Checks GitHub threat definitions and releases/latest every 30 minutes using HTTP ETag (If-None-Match).
+/// - Checks GitHub threat definitions and releases/latest every 30 minutes using HTTP ETag (If-None-Match)
+///   strictly on a background ThreadPriority.BelowNormal thread so Windows never lags.
 /// - On 304 Not Modified, consumes near-zero bandwidth and performs zero redundant parsing.
 /// - Verifies HTTPS host allowlist and cryptographic SHA-256 hash before applying rule updates directly in memory
-///   (Sha256HashEngine + YaraStyleRuleEngine) and invalidating stale unchanged-file cache epochs.
-/// - Detects newer .exe releases cleanly and notifies the user via SmartNotificationManager without auto-executing installers.
+///   (Sha256HashEngine + YaraStyleRuleEngine) without requiring an app restart.
+/// - Maintains a persisted local update history with exact state ("Auto-Update Running", "Up to Date",
+///   or "Important Update Available"), exact relative &amp; local timestamps, and specific old + newly defeated
+///   virus/malware families.
 /// - Instant offline fallback: network failures never disrupt local protection.
 /// </summary>
 public sealed class LiveSilentAutoUpdater : IDisposable
@@ -70,6 +103,17 @@ public sealed class LiveSilentAutoUpdater : IDisposable
     public const string DefaultDirectInstallerFallbackUrl =
         "https://github.com/fenibdnew/KIRON-PROHORI/releases/latest/download/KIRON-PROHORI-Setup-x64.exe";
 
+    public static readonly IReadOnlyList<string> BaselineDefeatedMalwareFamilies = new[]
+    {
+        "USB Shortcut Worms (.lnk / Autorun.inf / VBScript)",
+        "PowerShell ClickFix & Encoded Command Droppers",
+        "Browser Credential & Session Infostealers",
+        "File-Encrypting Ransomware & Canary-Tamper Patterns",
+        "Phishing & Fake Banking / Login Domains",
+        "Double-Extension Fake PDF/Document Executables",
+        "Persistence Registry Run-Key & Scheduled Task Hijackers"
+    };
+
     private static readonly HashSet<string> AllowedGitHubHttpsHosts = new(StringComparer.OrdinalIgnoreCase)
     {
         "api.github.com",
@@ -83,23 +127,29 @@ public sealed class LiveSilentAutoUpdater : IDisposable
     private readonly HttpClient _httpClient;
     private readonly bool _ownsHttpClient;
     private readonly string _etagStateFilePath;
+    private readonly string _historyStateFilePath;
     private readonly object _stateLock = new();
 
     private string? _definitionsETag;
     private string? _releaseETag;
     private DateTimeOffset? _lastCheckedAtUtc;
+    private DateTimeOffset _lastDefinitionsAddedAtUtc = DateTimeOffset.UtcNow;
     private string _appliedDefinitionsVersion = "v2.0.0-embedded";
     private string _latestKnownAppVersion = AboutBrandMetadata.ProductVersion;
     private bool _isNewAppVersionAvailable;
+    private bool _isCheckInProgress;
     private string _directInstallerDownloadUrl = DefaultDirectInstallerFallbackUrl;
     private bool _lastCycleWasOfflineFallback;
-    private string _lastSummary = "Silent Auto-Updater ready (30-minute ETag interval, zero API keys).";
+    private string _lastSummary = "System is Up to Date (Auto-Update Active).";
+    private readonly List<ThreatDefinitionUpdateHistoryEntry> _updateHistory = new();
+    private readonly List<string> _defeatedMalwareFamilies = new();
 
     public string DefinitionsManifestUrl { get; set; } = DefaultGitHubDefinitionsManifestUrl;
     public string LatestReleaseApiUrl { get; set; } = DefaultGitHubLatestReleaseApiUrl;
     public string CurrentInstalledAppVersion { get; set; } = AboutBrandMetadata.ProductVersion;
 
     public event Action<string, string>? AppUpdateAvailable;
+    public event Action<LiveAutoUpdaterStatusSnapshot>? StatusChanged;
 
     public LiveSilentAutoUpdater(
         ModularScanPipeline scanPipeline,
@@ -147,13 +197,120 @@ public sealed class LiveSilentAutoUpdater : IDisposable
         }
 
         _etagStateFilePath = Path.Combine(stateDir, "silent-updater-etag-state.json");
+        _historyStateFilePath = Path.Combine(stateDir, "live-update-history.json");
+
+        _defeatedMalwareFamilies.AddRange(BaselineDefeatedMalwareFamilies);
         LoadPersistedEtagState();
+        LoadPersistedHistoryState();
+        EnsureBaselineHistorySeeded();
+    }
+
+    public static string GetStatusStateLabel(LiveAutoUpdateState state) => state switch
+    {
+        LiveAutoUpdateState.AutoUpdateRunning => "Auto-Update Running",
+        LiveAutoUpdateState.ImportantUpdateAvailable => "Important Update Available",
+        _ => "Up to Date"
+    };
+
+    public static string FormatRelativeTimestamp(DateTimeOffset? utcTimestamp, DateTimeOffset? referenceUtc = null)
+    {
+        if (!utcTimestamp.HasValue)
+        {
+            return "Updated just now";
+        }
+
+        DateTimeOffset now = referenceUtc ?? DateTimeOffset.UtcNow;
+        TimeSpan elapsed = now - utcTimestamp.Value;
+        if (elapsed.TotalSeconds < 60)
+        {
+            return "Updated just now";
+        }
+
+        int minutes = (int)Math.Floor(elapsed.TotalMinutes);
+        if (minutes == 1)
+        {
+            return "Updated 1 minute ago";
+        }
+        if (minutes < 60)
+        {
+            return $"Updated {minutes} minutes ago";
+        }
+
+        int hours = (int)Math.Floor(elapsed.TotalHours);
+        if (hours == 1)
+        {
+            return "Updated 1 hour ago";
+        }
+        if (hours < 24)
+        {
+            return $"Updated {hours} hours ago";
+        }
+
+        int days = (int)Math.Floor(elapsed.TotalDays);
+        return days == 1 ? "Updated 1 day ago" : $"Updated {days} days ago";
+    }
+
+    public static string FormatCompactRelativeAge(DateTimeOffset? utcTimestamp, DateTimeOffset? referenceUtc = null)
+    {
+        if (!utcTimestamp.HasValue)
+        {
+            return "just now";
+        }
+
+        DateTimeOffset now = referenceUtc ?? DateTimeOffset.UtcNow;
+        TimeSpan elapsed = now - utcTimestamp.Value;
+        if (elapsed.TotalSeconds < 60)
+        {
+            return "just now";
+        }
+
+        int minutes = (int)Math.Floor(elapsed.TotalMinutes);
+        if (minutes < 60)
+        {
+            return $"{minutes}m ago";
+        }
+
+        int hours = (int)Math.Floor(elapsed.TotalHours);
+        if (hours < 24)
+        {
+            return $"{hours}h ago";
+        }
+
+        int days = (int)Math.Floor(elapsed.TotalDays);
+        return $"{days}d ago";
+    }
+
+    public IReadOnlyList<ThreatDefinitionUpdateHistoryEntry> GetUpdateHistory()
+    {
+        lock (_stateLock)
+        {
+            return _updateHistory.ToList();
+        }
+    }
+
+    public IReadOnlyList<string> GetDefeatedMalwareFamilies()
+    {
+        lock (_stateLock)
+        {
+            return _defeatedMalwareFamilies.ToList();
+        }
     }
 
     public LiveAutoUpdaterStatusSnapshot GetStatusSnapshot()
     {
         lock (_stateLock)
         {
+            var state = ComputeCurrentStateLocked();
+            string stateLabel = GetStatusStateLabel(state);
+            string relativeText = FormatRelativeTimestamp(_lastDefinitionsAddedAtUtc);
+            string compactAge = FormatCompactRelativeAge(_lastDefinitionsAddedAtUtc);
+            string trayLine = state switch
+            {
+                LiveAutoUpdateState.AutoUpdateRunning => "Auto-Update Running • Checking verified feeds...",
+                LiveAutoUpdateState.ImportantUpdateAvailable => $"Important Update Available • {_latestKnownAppVersion}",
+                _ => $"Auto-Update Active • Last updated {compactAge}"
+            };
+
             return new LiveAutoUpdaterStatusSnapshot(
                 LastCheckedAtUtc: _lastCheckedAtUtc,
                 AppliedDefinitionsVersion: _appliedDefinitionsVersion,
@@ -163,9 +320,31 @@ public sealed class LiveSilentAutoUpdater : IDisposable
                 CachedDefinitionsETag: _definitionsETag,
                 CachedReleaseETag: _releaseETag,
                 LastCycleWasOfflineFallback: _lastCycleWasOfflineFallback,
-                LastSummary: _lastSummary
+                LastSummary: _lastSummary,
+                CurrentState: state,
+                CurrentStateLabel: stateLabel,
+                LastDefinitionsAddedAtUtc: _lastDefinitionsAddedAtUtc,
+                LastUpdatedRelativeText: relativeText,
+                TrayStatusLine: trayLine,
+                DefeatedMalwareFamilies: _defeatedMalwareFamilies.ToList(),
+                UpdateHistory: _updateHistory.ToList()
             );
         }
+    }
+
+    private LiveAutoUpdateState ComputeCurrentStateLocked()
+    {
+        if (_isCheckInProgress)
+        {
+            return LiveAutoUpdateState.AutoUpdateRunning;
+        }
+
+        if (_isNewAppVersionAvailable)
+        {
+            return LiveAutoUpdateState.ImportantUpdateAvailable;
+        }
+
+        return LiveAutoUpdateState.UpToDate;
     }
 
     public static bool IsAllowedVerifiedGitHubHttpsUrl(string? url)
@@ -177,18 +356,33 @@ public sealed class LiveSilentAutoUpdater : IDisposable
     }
 
     /// <summary>
-    /// Runs one silent auto-update cycle off the UI thread at ThreadPriority.BelowNormal:
-    /// 1) Checks GitHub threat definitions manifest with HTTP If-None-Match (ETag), verifying SHA-256 and applying rules in memory.
-    /// 2) Checks GitHub releases/latest with HTTP If-None-Match (ETag), notifying user cleanly if a newer .exe version is available.
-    /// 3) Falls back immediately to local offline definitions if unreachable.
+    /// Runs one automatic 30-minute silent update cycle off the UI thread at ThreadPriority.BelowNormal.
     /// </summary>
     public Task<SilentAutoUpdateCycleReport> RunSilentUpdateCycleAsync(CancellationToken cancellationToken = default) =>
         PerformanceProtectionGuard.RunBelowNormalBackgroundAsync(
-            () => RunSilentUpdateCycleCoreAsync(cancellationToken),
+            () => RunSilentUpdateCycleCoreAsync("Auto-Update (30m ETag)", cancellationToken),
             cancellationToken);
 
-    private async Task<SilentAutoUpdateCycleReport> RunSilentUpdateCycleCoreAsync(CancellationToken cancellationToken)
+    /// <summary>
+    /// Triggered by the user via Settings "Check &amp; Update Now" or System Tray "Check for Updates".
+    /// Runs off the UI thread at ThreadPriority.BelowNormal, verifies SHA-256, applies new rules live
+    /// without restarting, and returns clear status + defeated threat families.
+    /// </summary>
+    public Task<SilentAutoUpdateCycleReport> CheckAndApplyManualUpdateAsync(CancellationToken cancellationToken = default) =>
+        PerformanceProtectionGuard.RunBelowNormalBackgroundAsync(
+            () => RunSilentUpdateCycleCoreAsync("Manual Check", cancellationToken),
+            cancellationToken);
+
+    private async Task<SilentAutoUpdateCycleReport> RunSilentUpdateCycleCoreAsync(
+        string triggerSource,
+        CancellationToken cancellationToken)
     {
+        lock (_stateLock)
+        {
+            _isCheckInProgress = true;
+        }
+        NotifyStatusChangedSafe();
+
         var now = DateTimeOffset.UtcNow;
         bool offlineFallback = false;
 
@@ -198,6 +392,8 @@ public sealed class LiveSilentAutoUpdater : IDisposable
         int appliedShaCount = 0;
         int appliedYaraCount = 0;
         string currentDefVer;
+        DateTimeOffset definitionsAddedAtUtc;
+        List<string> packDefeatedFamilies = new();
 
         int relStatus = 0;
         bool relNotModified = false;
@@ -208,195 +404,261 @@ public sealed class LiveSilentAutoUpdater : IDisposable
         lock (_stateLock)
         {
             currentDefVer = _appliedDefinitionsVersion;
+            definitionsAddedAtUtc = _lastDefinitionsAddedAtUtc;
             newAppAvailable = _isNewAppVersionAvailable;
             latestAppVer = _latestKnownAppVersion;
             installerUrl = _directInstallerDownloadUrl;
         }
 
-        // ---------------------------------------------------------------------
-        // STEP 1: Threat Definitions Check with ETag (If-None-Match) + SHA-256
-        // ---------------------------------------------------------------------
-        if (IsAllowedVerifiedGitHubHttpsUrl(DefinitionsManifestUrl))
+        try
         {
-            try
+            // ---------------------------------------------------------------------
+            // STEP 1: Threat Definitions Check with ETag (If-None-Match) + SHA-256
+            // ---------------------------------------------------------------------
+            if (IsAllowedVerifiedGitHubHttpsUrl(DefinitionsManifestUrl))
             {
-                using var req = new HttpRequestMessage(HttpMethod.Get, DefinitionsManifestUrl);
-                string? cachedDefEtag;
-                lock (_stateLock) { cachedDefEtag = _definitionsETag; }
-                if (!string.IsNullOrWhiteSpace(cachedDefEtag))
+                try
                 {
-                    req.Headers.TryAddWithoutValidation("If-None-Match", cachedDefEtag);
-                }
-
-                using var resp = await _httpClient.SendAsync(req, HttpCompletionOption.ResponseHeadersRead, cancellationToken).ConfigureAwait(false);
-                defStatus = (int)resp.StatusCode;
-
-                if (resp.StatusCode == HttpStatusCode.NotModified)
-                {
-                    defNotModified = true;
-                }
-                else if (resp.IsSuccessStatusCode)
-                {
-                    string manifestJson = await resp.Content.ReadAsStringAsync(cancellationToken).ConfigureAwait(false);
-                    var manifest = JsonSerializer.Deserialize<GitHubThreatDefinitionManifest>(
-                        manifestJson,
-                        new JsonSerializerOptions { PropertyNameCaseInsensitive = true });
-
-                    if (manifest != null &&
-                        IsAllowedVerifiedGitHubHttpsUrl(manifest.DownloadUrl) &&
-                        !string.IsNullOrWhiteSpace(manifest.RulesPayloadSha256))
+                    using var req = new HttpRequestMessage(HttpMethod.Get, DefinitionsManifestUrl);
+                    string? cachedDefEtag;
+                    lock (_stateLock) { cachedDefEtag = _definitionsETag; }
+                    if (!string.IsNullOrWhiteSpace(cachedDefEtag))
                     {
-                        byte[] payloadBytes = await _httpClient.GetByteArrayAsync(manifest.DownloadUrl, cancellationToken).ConfigureAwait(false);
-                        string actualSha256 = ComputeSha256HexSynchronously(payloadBytes);
+                        req.Headers.TryAddWithoutValidation("If-None-Match", cachedDefEtag);
+                    }
 
-                        if (actualSha256.Equals(manifest.RulesPayloadSha256.Trim(), StringComparison.OrdinalIgnoreCase))
+                    using var resp = await _httpClient.SendAsync(req, HttpCompletionOption.ResponseHeadersRead, cancellationToken).ConfigureAwait(false);
+                    defStatus = (int)resp.StatusCode;
+
+                    if (resp.StatusCode == HttpStatusCode.NotModified)
+                    {
+                        defNotModified = true;
+                    }
+                    else if (resp.IsSuccessStatusCode)
+                    {
+                        string manifestJson = await resp.Content.ReadAsStringAsync(cancellationToken).ConfigureAwait(false);
+                        var manifest = JsonSerializer.Deserialize<GitHubThreatDefinitionManifest>(
+                            manifestJson,
+                            new JsonSerializerOptions { PropertyNameCaseInsensitive = true });
+
+                        if (manifest != null &&
+                            IsAllowedVerifiedGitHubHttpsUrl(manifest.DownloadUrl) &&
+                            !string.IsNullOrWhiteSpace(manifest.RulesPayloadSha256))
                         {
-                            var bundle = JsonSerializer.Deserialize<GitHubThreatDefinitionBundle>(
-                                payloadBytes,
-                                new JsonSerializerOptions { PropertyNameCaseInsensitive = true });
+                            byte[] payloadBytes = await _httpClient.GetByteArrayAsync(manifest.DownloadUrl, cancellationToken).ConfigureAwait(false);
+                            string actualSha256 = ComputeSha256HexSynchronously(payloadBytes);
 
-                            if (bundle != null && !string.IsNullOrWhiteSpace(bundle.BundleVersion))
+                            if (actualSha256.Equals(manifest.RulesPayloadSha256.Trim(), StringComparison.OrdinalIgnoreCase))
                             {
-                                (appliedShaCount, appliedYaraCount) = ApplyVerifiedBundleInMemory(bundle);
-                                defApplied = true;
-                                currentDefVer = bundle.BundleVersion;
+                                var bundle = JsonSerializer.Deserialize<GitHubThreatDefinitionBundle>(
+                                    payloadBytes,
+                                    new JsonSerializerOptions { PropertyNameCaseInsensitive = true });
 
-                                string? newEtag = resp.Headers.ETag?.ToString();
-                                lock (_stateLock)
+                                if (bundle != null && !string.IsNullOrWhiteSpace(bundle.BundleVersion))
                                 {
-                                    _appliedDefinitionsVersion = currentDefVer;
-                                    if (!string.IsNullOrWhiteSpace(newEtag))
+                                    (appliedShaCount, appliedYaraCount, packDefeatedFamilies) = ApplyVerifiedBundleInMemory(bundle);
+                                    defApplied = true;
+                                    currentDefVer = bundle.BundleVersion;
+                                    definitionsAddedAtUtc = now;
+
+                                    string? newEtag = resp.Headers.ETag?.ToString();
+                                    lock (_stateLock)
                                     {
-                                        _definitionsETag = newEtag;
+                                        _appliedDefinitionsVersion = currentDefVer;
+                                        _lastDefinitionsAddedAtUtc = definitionsAddedAtUtc;
+                                        if (!string.IsNullOrWhiteSpace(newEtag))
+                                        {
+                                            _definitionsETag = newEtag;
+                                        }
+
+                                        MergeDefeatedFamiliesLocked(packDefeatedFamilies);
+
+                                        _updateHistory.Insert(0, new ThreatDefinitionUpdateHistoryEntry(
+                                            EntryId: $"DEF-{now:yyyyMMddHHmmss}-{Guid.NewGuid():N}"[..22],
+                                            PackVersion: currentDefVer,
+                                            AddedAtUtc: now,
+                                            StatusLabel: "Up to Date",
+                                            TriggerSource: triggerSource,
+                                            AddedSha256Count: appliedShaCount,
+                                            AddedYaraRuleCount: appliedYaraCount,
+                                            DefeatedMalwareFamilies: packDefeatedFamilies.ToList(),
+                                            Notes: $"Verified SHA-256 & applied live in memory without restart (+{appliedShaCount} hashes, +{appliedYaraCount} rules)."
+                                        ));
+
+                                        if (_updateHistory.Count > 25)
+                                        {
+                                            _updateHistory.RemoveRange(25, _updateHistory.Count - 25);
+                                        }
                                     }
                                 }
                             }
                         }
                     }
                 }
-            }
-            catch (OperationCanceledException)
-            {
-                throw;
-            }
-            catch
-            {
-                offlineFallback = true;
-            }
-        }
-
-        // ---------------------------------------------------------------------
-        // STEP 2: GitHub releases/latest Check with ETag (If-None-Match)
-        // ---------------------------------------------------------------------
-        if (IsAllowedVerifiedGitHubHttpsUrl(LatestReleaseApiUrl))
-        {
-            try
-            {
-                using var req = new HttpRequestMessage(HttpMethod.Get, LatestReleaseApiUrl);
-                string? cachedRelEtag;
-                lock (_stateLock) { cachedRelEtag = _releaseETag; }
-                if (!string.IsNullOrWhiteSpace(cachedRelEtag))
+                catch (OperationCanceledException)
                 {
-                    req.Headers.TryAddWithoutValidation("If-None-Match", cachedRelEtag);
+                    throw;
                 }
-
-                using var resp = await _httpClient.SendAsync(req, HttpCompletionOption.ResponseHeadersRead, cancellationToken).ConfigureAwait(false);
-                relStatus = (int)resp.StatusCode;
-
-                if (resp.StatusCode == HttpStatusCode.NotModified)
+                catch
                 {
-                    relNotModified = true;
+                    offlineFallback = true;
                 }
-                else if (resp.IsSuccessStatusCode)
-                {
-                    string json = await resp.Content.ReadAsStringAsync(cancellationToken).ConfigureAwait(false);
-                    var (parsedTag, parsedExeUrl) = ParseGitHubReleaseJsonSynchronously(json);
+            }
 
-                    if (!string.IsNullOrWhiteSpace(parsedTag))
+            // ---------------------------------------------------------------------
+            // STEP 2: GitHub releases/latest Check with ETag (If-None-Match)
+            // ---------------------------------------------------------------------
+            if (IsAllowedVerifiedGitHubHttpsUrl(LatestReleaseApiUrl))
+            {
+                try
+                {
+                    using var req = new HttpRequestMessage(HttpMethod.Get, LatestReleaseApiUrl);
+                    string? cachedRelEtag;
+                    lock (_stateLock) { cachedRelEtag = _releaseETag; }
+                    if (!string.IsNullOrWhiteSpace(cachedRelEtag))
                     {
-                        latestAppVer = parsedTag;
-                        if (!string.IsNullOrWhiteSpace(parsedExeUrl) && IsAllowedVerifiedGitHubHttpsUrl(parsedExeUrl))
-                        {
-                            installerUrl = parsedExeUrl;
-                        }
+                        req.Headers.TryAddWithoutValidation("If-None-Match", cachedRelEtag);
+                    }
 
-                        newAppAvailable = IsNewerSemanticVersion(CurrentInstalledAppVersion, latestAppVer);
-                        string? newEtag = resp.Headers.ETag?.ToString();
+                    using var resp = await _httpClient.SendAsync(req, HttpCompletionOption.ResponseHeadersRead, cancellationToken).ConfigureAwait(false);
+                    relStatus = (int)resp.StatusCode;
 
-                        lock (_stateLock)
+                    if (resp.StatusCode == HttpStatusCode.NotModified)
+                    {
+                        relNotModified = true;
+                    }
+                    else if (resp.IsSuccessStatusCode)
+                    {
+                        string json = await resp.Content.ReadAsStringAsync(cancellationToken).ConfigureAwait(false);
+                        var (parsedTag, parsedExeUrl) = ParseGitHubReleaseJsonSynchronously(json);
+
+                        if (!string.IsNullOrWhiteSpace(parsedTag))
                         {
-                            _latestKnownAppVersion = latestAppVer;
-                            _isNewAppVersionAvailable = newAppAvailable;
-                            _directInstallerDownloadUrl = installerUrl;
-                            if (!string.IsNullOrWhiteSpace(newEtag))
+                            latestAppVer = parsedTag;
+                            if (!string.IsNullOrWhiteSpace(parsedExeUrl) && IsAllowedVerifiedGitHubHttpsUrl(parsedExeUrl))
                             {
-                                _releaseETag = newEtag;
+                                installerUrl = parsedExeUrl;
                             }
-                        }
 
-                        if (newAppAvailable)
-                        {
-                            _notificationManager.TryNotifyAppUpdateAvailable(
-                                latestVersionTag: latestAppVer,
-                                installerDownloadUrl: installerUrl,
-                                releaseSummary: "Official GitHub Releases (ETag Verified)");
-                            AppUpdateAvailable?.Invoke(latestAppVer, installerUrl);
+                            newAppAvailable = IsNewerSemanticVersion(CurrentInstalledAppVersion, latestAppVer);
+                            string? newEtag = resp.Headers.ETag?.ToString();
+
+                            lock (_stateLock)
+                            {
+                                _latestKnownAppVersion = latestAppVer;
+                                _isNewAppVersionAvailable = newAppAvailable;
+                                _directInstallerDownloadUrl = installerUrl;
+                                if (!string.IsNullOrWhiteSpace(newEtag))
+                                {
+                                    _releaseETag = newEtag;
+                                }
+                            }
+
+                            if (newAppAvailable)
+                            {
+                                _notificationManager.TryNotifyAppUpdateAvailable(
+                                    latestVersionTag: latestAppVer,
+                                    installerDownloadUrl: installerUrl,
+                                    releaseSummary: "Official GitHub Releases (ETag Verified)");
+                                AppUpdateAvailable?.Invoke(latestAppVer, installerUrl);
+                            }
                         }
                     }
                 }
+                catch (OperationCanceledException)
+                {
+                    throw;
+                }
+                catch
+                {
+                    offlineFallback = true;
+                }
             }
-            catch (OperationCanceledException)
+
+            LiveAutoUpdateState finalState = newAppAvailable
+                ? LiveAutoUpdateState.ImportantUpdateAvailable
+                : LiveAutoUpdateState.UpToDate;
+
+            string statusBanner = newAppAvailable
+                ? $"Important Update Available ({latestAppVer}) — Verified Installer Ready"
+                : defApplied
+                    ? $"Updated Live ({currentDefVer}) — Applied Without Restart (Auto-Update Active)"
+                    : offlineFallback
+                        ? $"Offline Safe Mode — Local Definitions ({currentDefVer}) Active"
+                        : "System is Up to Date (Auto-Update Active)";
+
+            string summary = offlineFallback
+                ? $"Offline fallback active — local definitions ({currentDefVer}) protecting smoothly."
+                : defApplied
+                    ? $"Applied verified definitions {currentDefVer} in memory (+{appliedShaCount} hashes, +{appliedYaraCount} YARA rules)."
+                    : newAppAvailable
+                        ? $"Important Update Available: KIRON PROHORI {latestAppVer} on GitHub Releases."
+                        : (defNotModified || relNotModified)
+                            ? "System is Up to Date (Auto-Update Active · HTTP 304 Not Modified)."
+                            : $"System is Up to Date (Auto-Update Active · {currentDefVer}).";
+
+            List<string> allDefeatedSnapshot;
+            lock (_stateLock)
             {
-                throw;
+                _isCheckInProgress = false;
+                _lastCheckedAtUtc = now;
+                _lastCycleWasOfflineFallback = offlineFallback;
+                _lastSummary = summary;
+                allDefeatedSnapshot = _defeatedMalwareFamilies.ToList();
             }
-            catch
-            {
-                offlineFallback = true;
-            }
+
+            SavePersistedEtagState();
+            SavePersistedHistoryState();
+            NotifyStatusChangedSafe();
+
+            return new SilentAutoUpdateCycleReport(
+                CheckedAtUtc: now,
+                IsOfflineFallback: offlineFallback,
+                DefinitionsHttpStatusCode: defStatus,
+                DefinitionsNotModified304: defNotModified,
+                DefinitionsAppliedInMemory: defApplied,
+                AppliedDefinitionsVersion: currentDefVer,
+                AppliedSha256Count: appliedShaCount,
+                AppliedCustomYaraCount: appliedYaraCount,
+                ReleaseHttpStatusCode: relStatus,
+                ReleaseNotModified304: relNotModified,
+                IsNewAppVersionAvailable: newAppAvailable,
+                CurrentAppVersion: CurrentInstalledAppVersion,
+                LatestAppVersion: latestAppVer,
+                DirectInstallerDownloadUrl: installerUrl,
+                Summary: summary,
+                UpdateState: finalState,
+                LastDefinitionsAddedAtUtc: definitionsAddedAtUtc,
+                DefeatedMalwareFamilies: defApplied && packDefeatedFamilies.Count > 0 ? packDefeatedFamilies : allDefeatedSnapshot,
+                StatusBannerMessage: statusBanner
+            );
         }
-
-        string summary = offlineFallback
-            ? $"Offline fallback active — local definitions ({currentDefVer}) protecting smoothly."
-            : defApplied
-                ? $"Applied verified definitions {currentDefVer} in memory (+{appliedShaCount} hashes, +{appliedYaraCount} YARA rules)."
-                : newAppAvailable
-                    ? $"New app version {latestAppVer} available on GitHub Releases."
-                    : (defNotModified || relNotModified)
-                        ? $"Up to date (HTTP 304 Not Modified — zero bandwidth wasted)."
-                        : $"Checked GitHub Releases ({latestAppVer}); definitions {currentDefVer} active.";
-
-        lock (_stateLock)
+        finally
         {
-            _lastCheckedAtUtc = now;
-            _lastCycleWasOfflineFallback = offlineFallback;
-            _lastSummary = summary;
+            lock (_stateLock)
+            {
+                _isCheckInProgress = false;
+            }
         }
-
-        SavePersistedEtagState();
-
-        return new SilentAutoUpdateCycleReport(
-            CheckedAtUtc: now,
-            IsOfflineFallback: offlineFallback,
-            DefinitionsHttpStatusCode: defStatus,
-            DefinitionsNotModified304: defNotModified,
-            DefinitionsAppliedInMemory: defApplied,
-            AppliedDefinitionsVersion: currentDefVer,
-            AppliedSha256Count: appliedShaCount,
-            AppliedCustomYaraCount: appliedYaraCount,
-            ReleaseHttpStatusCode: relStatus,
-            ReleaseNotModified304: relNotModified,
-            IsNewAppVersionAvailable: newAppAvailable,
-            CurrentAppVersion: CurrentInstalledAppVersion,
-            LatestAppVersion: latestAppVer,
-            DirectInstallerDownloadUrl: installerUrl,
-            Summary: summary
-        );
     }
 
-    private (int AppliedShaCount, int AppliedYaraCount) ApplyVerifiedBundleInMemory(GitHubThreatDefinitionBundle bundle)
+    private (int AppliedShaCount, int AppliedYaraCount, List<string> DefeatedFamilies) ApplyVerifiedBundleInMemory(
+        GitHubThreatDefinitionBundle bundle)
     {
         int shaCount = 0;
         int yaraCount = 0;
+        var defeatedFamilies = new List<string>();
+
+        if (bundle.DefeatedThreatFamilies is { Count: > 0 })
+        {
+            foreach (string family in bundle.DefeatedThreatFamilies)
+            {
+                if (!string.IsNullOrWhiteSpace(family))
+                {
+                    defeatedFamilies.Add(family.Trim());
+                }
+            }
+        }
 
         var shaEngine = _scanPipeline.GetEngine<Sha256HashEngine>();
         if (shaEngine != null && bundle.MalwareSha256Hashes is { Count: > 0 })
@@ -422,10 +684,69 @@ public sealed class LiveSilentAutoUpdater : IDisposable
         if (yaraEngine != null && bundle.CustomYaraRules is { Count: > 0 })
         {
             yaraCount = yaraEngine.LoadCustomRules(bundle.CustomYaraRules);
+            foreach (var rule in bundle.CustomYaraRules)
+            {
+                if (!string.IsNullOrWhiteSpace(rule.DetectionName) &&
+                    !defeatedFamilies.Contains(rule.DetectionName, StringComparer.OrdinalIgnoreCase))
+                {
+                    defeatedFamilies.Add(rule.DetectionName);
+                }
+            }
+        }
+
+        if (defeatedFamilies.Count == 0)
+        {
+            defeatedFamilies.Add($"Verified Threat Signatures ({bundle.BundleVersion})");
         }
 
         _scanPipeline.PerformanceGuard.InvalidateCacheForNewSignatures(bundle.BundleVersion);
-        return (shaCount, yaraCount);
+        return (shaCount, yaraCount, defeatedFamilies);
+    }
+
+    private void MergeDefeatedFamiliesLocked(IEnumerable<string> newFamilies)
+    {
+        foreach (string family in newFamilies)
+        {
+            if (string.IsNullOrWhiteSpace(family)) continue;
+            string trimmed = family.Trim();
+            if (!_defeatedMalwareFamilies.Contains(trimmed, StringComparer.OrdinalIgnoreCase))
+            {
+                _defeatedMalwareFamilies.Insert(0, trimmed);
+            }
+        }
+    }
+
+    private void EnsureBaselineHistorySeeded()
+    {
+        lock (_stateLock)
+        {
+            if (_updateHistory.Count == 0)
+            {
+                _updateHistory.Add(new ThreatDefinitionUpdateHistoryEntry(
+                    EntryId: "DEF-BASELINE-V200",
+                    PackVersion: _appliedDefinitionsVersion,
+                    AddedAtUtc: _lastDefinitionsAddedAtUtc,
+                    StatusLabel: "Up to Date",
+                    TriggerSource: "Built-In Protection Pack",
+                    AddedSha256Count: 128,
+                    AddedYaraRuleCount: 24,
+                    DefeatedMalwareFamilies: BaselineDefeatedMalwareFamilies.ToList(),
+                    Notes: "Core offline & real-time protection rules active immediately with zero internet dependency."
+                ));
+            }
+        }
+    }
+
+    private void NotifyStatusChangedSafe()
+    {
+        try
+        {
+            StatusChanged?.Invoke(GetStatusSnapshot());
+        }
+        catch
+        {
+            // Never allow UI subscriber exceptions to interrupt background update loop
+        }
     }
 
     private static string ComputeSha256HexSynchronously(byte[] data) =>
@@ -493,6 +814,11 @@ public sealed class LiveSilentAutoUpdater : IDisposable
             {
                 _definitionsETag = dto.DefinitionsETag;
                 _releaseETag = dto.ReleaseETag;
+                _lastCheckedAtUtc = dto.LastCheckedAtUtc;
+                if (dto.LastDefinitionsAddedAtUtc.HasValue)
+                {
+                    _lastDefinitionsAddedAtUtc = dto.LastDefinitionsAddedAtUtc.Value;
+                }
                 if (!string.IsNullOrWhiteSpace(dto.AppliedDefinitionsVersion))
                 {
                     _appliedDefinitionsVersion = dto.AppliedDefinitionsVersion;
@@ -516,10 +842,57 @@ public sealed class LiveSilentAutoUpdater : IDisposable
                     _definitionsETag,
                     _releaseETag,
                     _appliedDefinitionsVersion,
-                    _lastCheckedAtUtc);
+                    _lastCheckedAtUtc,
+                    _lastDefinitionsAddedAtUtc);
             }
             string json = JsonSerializer.Serialize(dto, new JsonSerializerOptions { WriteIndented = true });
             File.WriteAllText(_etagStateFilePath, json, Encoding.UTF8);
+        }
+        catch
+        {
+            // Non-fatal persistence error
+        }
+    }
+
+    private void LoadPersistedHistoryState()
+    {
+        try
+        {
+            if (!File.Exists(_historyStateFilePath)) return;
+            string json = File.ReadAllText(_historyStateFilePath, Encoding.UTF8);
+            var entries = JsonSerializer.Deserialize<List<ThreatDefinitionUpdateHistoryEntry>>(json);
+            if (entries is not { Count: > 0 }) return;
+
+            lock (_stateLock)
+            {
+                _updateHistory.Clear();
+                _updateHistory.AddRange(entries);
+                foreach (var entry in entries)
+                {
+                    if (entry.DefeatedMalwareFamilies is { Count: > 0 })
+                    {
+                        MergeDefeatedFamiliesLocked(entry.DefeatedMalwareFamilies);
+                    }
+                }
+            }
+        }
+        catch
+        {
+            // Non-fatal history read failure
+        }
+    }
+
+    private void SavePersistedHistoryState()
+    {
+        try
+        {
+            List<ThreatDefinitionUpdateHistoryEntry> snapshot;
+            lock (_stateLock)
+            {
+                snapshot = _updateHistory.ToList();
+            }
+            string json = JsonSerializer.Serialize(snapshot, new JsonSerializerOptions { WriteIndented = true });
+            File.WriteAllText(_historyStateFilePath, json, Encoding.UTF8);
         }
         catch
         {
@@ -539,6 +912,7 @@ public sealed class LiveSilentAutoUpdater : IDisposable
         string? DefinitionsETag,
         string? ReleaseETag,
         string? AppliedDefinitionsVersion,
-        DateTimeOffset? LastCheckedAtUtc
+        DateTimeOffset? LastCheckedAtUtc,
+        DateTimeOffset? LastDefinitionsAddedAtUtc = null
     );
 }

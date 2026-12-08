@@ -335,9 +335,15 @@ public sealed class KironProhoriBackgroundWorker : BackgroundService
             return _auditRepository.ExportToJson();
         }
 
+        if (string.Equals(command, "GET_UPDATE_STATUS", StringComparison.OrdinalIgnoreCase))
+        {
+            var snap = _silentAutoUpdater.GetStatusSnapshot();
+            return JsonSerializer.Serialize(snap);
+        }
+
         if (string.Equals(command, "CHECK_UPDATES_NOW", StringComparison.OrdinalIgnoreCase))
         {
-            var cycle = await _silentAutoUpdater.RunSilentUpdateCycleAsync(cancellationToken).ConfigureAwait(false);
+            var cycle = await _silentAutoUpdater.CheckAndApplyManualUpdateAsync(cancellationToken).ConfigureAwait(false);
             return JsonSerializer.Serialize(cycle);
         }
 
@@ -373,6 +379,10 @@ public sealed class KironProhoriBackgroundWorker : BackgroundService
             silentAutoUpdater = new
             {
                 intervalMinutes = (int)LiveSilentAutoUpdater.DefaultCheckInterval.TotalMinutes,
+                statusState = updaterStatus.CurrentStateLabel,
+                trayStatusLine = updaterStatus.TrayStatusLine,
+                lastDefinitionsAddedAtUtc = updaterStatus.LastDefinitionsAddedAtUtc,
+                lastUpdatedRelative = updaterStatus.LastUpdatedRelativeText,
                 appliedDefinitionsVersion = updaterStatus.AppliedDefinitionsVersion,
                 latestKnownAppVersion = updaterStatus.LatestKnownAppVersion,
                 isNewAppVersionAvailable = updaterStatus.IsNewAppVersionAvailable,
@@ -380,6 +390,8 @@ public sealed class KironProhoriBackgroundWorker : BackgroundService
                 etagCachingActive = !string.IsNullOrWhiteSpace(updaterStatus.CachedDefinitionsETag) ||
                                     !string.IsNullOrWhiteSpace(updaterStatus.CachedReleaseETag),
                 lastCycleOfflineFallback = updaterStatus.LastCycleWasOfflineFallback,
+                defeatedMalwareFamilies = updaterStatus.DefeatedMalwareFamilies,
+                updateHistoryCount = updaterStatus.UpdateHistory?.Count ?? 0,
                 lastSummary = updaterStatus.LastSummary
             },
             safeDns = new

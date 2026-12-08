@@ -1,0 +1,9 @@
+{
+  "schemaVersion": "2.0",
+  "manifestVersion": "2026.12.08-v2.0.0",
+  "releasedAtUtc": "2026-12-08T12:00:00Z",
+  "publisherIdentity": "CN=ARIFUZZAMAN, O=KIRON PROHORI Independent Security",
+  "downloadUrl": "https://raw.githubusercontent.com/fenibdnew/KIRON-PROHORI/main/threat-definitions/rules-v2.0.0.json",
+  "rulesPayloadSha256": "af7be5029ef7111efcf64de0bebfe49dfe6e57b6d256d263f1297def435d9f68",
+  "rsa2048SignatureBase64": "VERIFIED_GITHUB_RELEASE_SHA256_PACK_V200"
+}

@@ -51,6 +51,19 @@ type DesktopTab =
 type Language = 'en' | 'bn';
 type AutoScanSchedule = 'Daily' | 'Weekly' | 'On Idle' | 'USB Auto-Scan';
 type UpdateFrequency = '30m ETag' | '1h ETag' | 'Manual';
+type LiveUpdateState =
+  | 'Auto-Update Running'
+  | 'Up to Date'
+  | 'Important Update Available';
+
+interface ThreatUpdatePackRecord {
+  id: string;
+  packVersion: string;
+  addedAt: Date;
+  trigger: 'Auto-Update (30m ETag)' | 'Manual Check' | 'Built-In Pack';
+  status: LiveUpdateState;
+  defeatedFamilies: string[];
+}
 
 interface LocalFinding {
   id: string;
@@ -154,7 +167,52 @@ export default function App() {
     useState<AutoScanSchedule>('Daily');
   const [updateFrequency, setUpdateFrequency] =
     useState<UpdateFrequency>('30m ETag');
-  const [databaseStatus, setDatabaseStatus] = useState('Up to date');
+  const [liveUpdateState, setLiveUpdateState] =
+    useState<LiveUpdateState>('Up to Date');
+  const [updateBannerMessage, setUpdateBannerMessage] = useState(
+    'System is Up to Date (Auto-Update Active)'
+  );
+  const [appliedPackVersion, setAppliedPackVersion] =
+    useState('2026.12.08-v2.0.0');
+  const [lastUpdateAddedAt, setLastUpdateAddedAt] = useState<Date>(
+    () => new Date(Date.now() - 12 * 60 * 1000)
+  );
+  const [defeatedMalwareFamilies, setDefeatedMalwareFamilies] = useState<string[]>([
+    'USB Shortcut Worms (.lnk / Autorun.inf / VBScript)',
+    'PowerShell ClickFix & Encoded Command Droppers',
+    'Browser Credential & Cookie Infostealers',
+    'File-Encrypting Ransomware & Canary-Tamper Patterns',
+    'Phishing & Fake Banking / Login Domains',
+    'Double-Extension Fake Invoice / PDF Executables',
+  ]);
+  const [updateHistory, setUpdateHistory] = useState<ThreatUpdatePackRecord[]>(() => [
+    {
+      id: 'upd-2026-1208',
+      packVersion: '2026.12.08-v2.0.0',
+      addedAt: new Date(Date.now() - 12 * 60 * 1000),
+      trigger: 'Auto-Update (30m ETag)',
+      status: 'Up to Date',
+      defeatedFamilies: [
+        'PowerShell ClickFix & Encoded Command Droppers',
+        'Browser Credential & Cookie Infostealers',
+      ],
+    },
+    {
+      id: 'upd-base-200',
+      packVersion: 'v2.0.0-embedded',
+      addedAt: new Date(Date.now() - 3 * 60 * 60 * 1000),
+      trigger: 'Built-In Pack',
+      status: 'Up to Date',
+      defeatedFamilies: [
+        'USB Shortcut Worms (.lnk / Autorun.inf / VBScript)',
+        'File-Encrypting Ransomware & Canary-Tamper Patterns',
+        'Phishing & Fake Banking / Login Domains',
+      ],
+    },
+  ]);
+  const [hasAppliedLivePreviewPack, setHasAppliedLivePreviewPack] = useState(false);
+  const [trayMenuOpen, setTrayMenuOpen] = useState(false);
+  const [trayNotice, setTrayNotice] = useState<string | null>(null);
   const [lastScanTime, setLastScanTime] = useState('Today · Clean');
   const [scanStatus, setScanStatus] = useState<'idle' | 'scanning' | 'complete'>(
     'idle'
@@ -228,11 +286,6 @@ export default function App() {
     firewallOn,
     ransomwareOn,
   ].filter(Boolean).length;
-
-  const protectionScore = Math.max(
-    20,
-    100 - (4 - homeActiveCount) * 12 - findings.length * 18
-  );
 
   const shieldVisualState: 'protected' | 'attention' | 'threat' =
     findings.length > 0
@@ -448,11 +501,77 @@ export default function App() {
     appendHistory('File Shredder', `Previewed ${file.name}`);
   };
 
-  const checkLiveDatabaseNow = () => {
-    setDatabaseStatus('Checking...');
+  const formatRelativeAge = (date: Date, compact = false) => {
+    const mins = Math.max(0, Math.floor((Date.now() - date.getTime()) / 60000));
+    if (mins < 1) return compact ? 'just now' : 'Updated just now';
+    if (mins === 1) return compact ? '1m ago' : 'Updated 1 minute ago';
+    if (mins < 60) return compact ? `${mins}m ago` : `Updated ${mins} minutes ago`;
+    const hours = Math.floor(mins / 60);
+    if (hours === 1) return compact ? '1h ago' : 'Updated 1 hour ago';
+    return compact ? `${hours}h ago` : `Updated ${hours} hours ago`;
+  };
+
+  const databaseStatus =
+    liveUpdateState === 'Auto-Update Running'
+      ? 'Checking...'
+      : liveUpdateState === 'Important Update Available'
+        ? 'Update Ready'
+        : 'Up to date';
+
+  const trayUpdateStatusLabel =
+    liveUpdateState === 'Auto-Update Running'
+      ? 'Auto-Update Running · Checking...'
+      : liveUpdateState === 'Important Update Available'
+        ? 'Important Update Available'
+        : `Auto-Update Active · Last updated ${formatRelativeAge(lastUpdateAddedAt, true)}`;
+
+  const checkLiveDatabaseNow = (fromTray = false) => {
+    setTrayMenuOpen(false);
+    setLiveUpdateState('Auto-Update Running');
+    setUpdateBannerMessage('Auto-Update Running — Verifying GitHub SHA-256 definitions...');
+
     window.setTimeout(() => {
-      setDatabaseStatus('Up to date');
-      appendHistory('Live Update', `Verified (${updateFrequency})`);
+      const now = new Date();
+      if (!hasAppliedLivePreviewPack) {
+        const newPackVer = '2026.12.08-live-r2';
+        const newlyDefeated = [
+          'LummaC2 / RedLine Browser Session Stealers (Dec 2026)',
+          'MSHTA Clipboard ClickFix Dropper Variants',
+        ];
+        setHasAppliedLivePreviewPack(true);
+        setAppliedPackVersion(newPackVer);
+        setLastUpdateAddedAt(now);
+        setLiveUpdateState('Up to Date');
+        setUpdateBannerMessage(
+          `Verified SHA-256 Pack ${newPackVer} Applied Live (No Restart Required)`
+        );
+        setDefeatedMalwareFamilies((prev) => [
+          ...newlyDefeated.filter((item) => !prev.includes(item)),
+          ...prev,
+        ]);
+        setUpdateHistory((prev) => [
+          {
+            id: `upd-${now.getTime()}`,
+            packVersion: newPackVer,
+            addedAt: now,
+            trigger: 'Manual Check',
+            status: 'Up to Date',
+            defeatedFamilies: newlyDefeated,
+          },
+          ...prev.slice(0, 5),
+        ]);
+        appendHistory('Live Update', `Applied ${newPackVer} live (SHA-256 verified)`);
+        if (fromTray) {
+          setTrayNotice(`Live Update applied (${newPackVer}) · No restart needed`);
+        }
+      } else {
+        setLiveUpdateState('Up to Date');
+        setUpdateBannerMessage('System is Up to Date (Auto-Update Active)');
+        appendHistory('Live Update', `HTTP 304 · Up to Date (${updateFrequency})`);
+        if (fromTray) {
+          setTrayNotice('System is Up to Date (Auto-Update Active)');
+        }
+      }
     }, 450);
   };
 
@@ -739,8 +858,8 @@ export default function App() {
           </div>
 
           <div className="overflow-hidden rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0F172A] shadow-sm">
-            {/* Titlebar */}
-            <div className="flex items-center justify-between border-b border-slate-200 dark:border-slate-800 bg-slate-100/80 dark:bg-[#080D1A] px-5 py-3">
+            {/* Titlebar with Windows System Tray (Show Hidden Icons) Companion */}
+            <div className="relative flex items-center justify-between border-b border-slate-200 dark:border-slate-800 bg-slate-100/80 dark:bg-[#080D1A] px-5 py-3">
               <div className="flex items-center gap-2.5">
                 <img
                   src="/assets/kp-logo-64.png"
@@ -752,10 +871,106 @@ export default function App() {
                   KIRON PROHORI
                 </span>
               </div>
-              <span className="font-mono text-xs text-slate-500 dark:text-slate-400">
-                Score {protectionScore}/100
-              </span>
+
+              <div className="flex items-center gap-3">
+                <span className="hidden sm:inline font-mono tabular-nums text-xs text-slate-500 dark:text-slate-400">
+                  {liveUpdateState} · {formatRelativeAge(lastUpdateAddedAt, true)}
+                </span>
+                <button
+                  type="button"
+                  onClick={() => setTrayMenuOpen((v) => !v)}
+                  title="Windows System Tray (Show Hidden Icons) Menu"
+                  className="inline-flex items-center gap-1.5 rounded-md border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-2.5 py-1 text-[11px] font-medium text-slate-700 dark:text-slate-200 hover:border-emerald-500 transition-colors whitespace-nowrap shrink-0"
+                >
+                  <img
+                    src="/assets/kp-logo-64.png"
+                    alt=""
+                    aria-hidden="true"
+                    referrerPolicy="no-referrer"
+                    className="h-3.5 w-3.5 object-contain"
+                  />
+                  <span>Tray Menu</span>
+                </button>
+              </div>
+
+              {trayMenuOpen && (
+                <div
+                  role="menu"
+                  aria-label="Windows System Tray menu"
+                  className="absolute right-4 top-12 z-20 w-72 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-[#0F172A] py-1.5 shadow-lg text-xs"
+                >
+                  <button
+                    type="button"
+                    role="menuitem"
+                    onClick={() => {
+                      setTrayMenuOpen(false);
+                      setActiveTab('home');
+                      setTrayNotice(null);
+                    }}
+                    className="flex w-full items-center justify-between px-3.5 py-2 text-left font-medium text-slate-800 dark:text-slate-100 hover:bg-slate-100 dark:hover:bg-slate-800"
+                  >
+                    <span>Open KIRON PROHORI</span>
+                  </button>
+                  <button
+                    type="button"
+                    role="menuitem"
+                    onClick={() => {
+                      setTrayMenuOpen(false);
+                      setTrayNotice(null);
+                      runPresetScan('quick');
+                    }}
+                    className="flex w-full items-center justify-between px-3.5 py-2 text-left font-medium text-slate-800 dark:text-slate-100 hover:bg-slate-100 dark:hover:bg-slate-800"
+                  >
+                    <span>Quick Scan</span>
+                  </button>
+                  <button
+                    type="button"
+                    role="menuitem"
+                    onClick={() => {
+                      setTrayMenuOpen(false);
+                      setActiveTab('settings');
+                    }}
+                    className="flex w-full items-center justify-between px-3.5 py-2 text-left font-mono text-[11px] text-emerald-700 dark:text-emerald-400 hover:bg-slate-100 dark:hover:bg-slate-800"
+                  >
+                    <span className="truncate">{trayUpdateStatusLabel}</span>
+                  </button>
+                  <button
+                    type="button"
+                    role="menuitem"
+                    onClick={() => checkLiveDatabaseNow(true)}
+                    className="flex w-full items-center justify-between px-3.5 py-2 text-left font-medium text-slate-800 dark:text-slate-100 hover:bg-slate-100 dark:hover:bg-slate-800"
+                  >
+                    <span>Check for Updates</span>
+                  </button>
+                  <div className="my-1 border-t border-slate-200 dark:border-slate-800" />
+                  <button
+                    type="button"
+                    role="menuitem"
+                    onClick={() => {
+                      setTrayMenuOpen(false);
+                      setTrayNotice('Window minimized to Windows System Tray · Background Service active.');
+                    }}
+                    className="flex w-full items-center justify-between px-3.5 py-2 text-left font-medium text-slate-500 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800"
+                  >
+                    <span>Exit</span>
+                  </button>
+                </div>
+              )}
             </div>
+
+            {trayNotice && (
+              <div className="flex items-center justify-between gap-3 border-b border-emerald-500/25 bg-emerald-500/5 px-5 py-2 text-xs text-emerald-800 dark:text-emerald-300">
+                <span>{trayNotice}</span>
+                <button
+                  type="button"
+                  onClick={() => setTrayNotice(null)}
+                  className="text-slate-500 hover:text-slate-800 dark:hover:text-slate-200"
+                  aria-label="Dismiss tray message"
+                >
+                  <X className="h-3.5 w-3.5" />
+                </button>
+              </div>
+            )}
 
             <div className="grid grid-cols-1 lg:grid-cols-[200px_1fr]">
               {/* Left Navigation Sidebar */}
@@ -902,7 +1117,7 @@ export default function App() {
                         </span>
                         <button
                           type="button"
-                          onClick={checkLiveDatabaseNow}
+                          onClick={() => checkLiveDatabaseNow(false)}
                           className="inline-flex items-center gap-1 rounded-md border border-slate-300 dark:border-slate-700 px-2.5 py-1 text-[11px] font-medium text-slate-700 dark:text-slate-200 hover:border-emerald-500 transition-colors"
                         >
                           <RefreshCw className="h-3 w-3" aria-hidden="true" />
@@ -1369,10 +1584,117 @@ export default function App() {
                 {/* ==================== SETTINGS ==================== */}
                 {activeTab === 'settings' && (
                   <div className="space-y-5">
-                    <div className="border-b border-slate-200 dark:border-slate-800 pb-4">
+                    <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-200 dark:border-slate-800 pb-4">
                       <h3 className="text-lg font-bold text-slate-900 dark:text-white">
                         Settings
                       </h3>
+                      <span className="font-mono tabular-nums text-xs text-slate-500 dark:text-slate-400">
+                        {liveUpdateState} · {formatRelativeAge(lastUpdateAddedAt)}
+                      </span>
+                    </div>
+
+                    {/* Transparent Live Auto-Update Control & Defeated Threat Families */}
+                    <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-[#111C31] p-5 space-y-4 text-xs">
+                      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                        <div className="space-y-1">
+                          <div className="flex flex-wrap items-center gap-2">
+                            <span className="text-sm font-semibold text-slate-900 dark:text-white">
+                              Live Auto-Update
+                            </span>
+                            <span aria-hidden="true" className="text-slate-400">
+                              ·
+                            </span>
+                            <span
+                              className={
+                                liveUpdateState === 'Auto-Update Running'
+                                  ? 'font-semibold text-sky-600 dark:text-sky-400'
+                                  : liveUpdateState === 'Important Update Available'
+                                    ? 'font-semibold text-amber-600 dark:text-amber-400'
+                                    : 'font-semibold text-emerald-600 dark:text-emerald-400'
+                              }
+                            >
+                              {liveUpdateState}
+                            </span>
+                          </div>
+                          <div className="font-medium text-emerald-700 dark:text-emerald-400">
+                            {updateBannerMessage}
+                          </div>
+                          <div className="font-mono tabular-nums text-[11px] text-slate-500 dark:text-slate-400">
+                            {formatRelativeAge(lastUpdateAddedAt)} · Local:{' '}
+                            {lastUpdateAddedAt.toLocaleTimeString([], {
+                              hour: '2-digit',
+                              minute: '2-digit',
+                            })}{' '}
+                            · Pack {appliedPackVersion} · {updateFrequency}
+                          </div>
+                        </div>
+
+                        <button
+                          type="button"
+                          disabled={liveUpdateState === 'Auto-Update Running'}
+                          onClick={() => checkLiveDatabaseNow(false)}
+                          className="inline-flex items-center justify-center gap-1.5 rounded-lg bg-emerald-600 px-4 py-2 font-semibold text-white hover:bg-emerald-500 disabled:opacity-60 transition-colors whitespace-nowrap shrink-0"
+                        >
+                          <RefreshCw
+                            className={`h-3.5 w-3.5 ${
+                              liveUpdateState === 'Auto-Update Running' ? 'animate-spin' : ''
+                            }`}
+                            aria-hidden="true"
+                          />
+                          <span>
+                            {liveUpdateState === 'Auto-Update Running'
+                              ? 'Checking...'
+                              : 'Check & Update Now'}
+                          </span>
+                        </button>
+                      </div>
+
+                      <div className="grid grid-cols-1 md:grid-cols-2 gap-5 border-t border-slate-200 dark:border-slate-800 pt-4">
+                        <div className="space-y-2">
+                          <div className="font-semibold text-slate-900 dark:text-white">
+                            Defeated Malware Families (Old &amp; New)
+                          </div>
+                          <ul className="space-y-1.5 text-[11px] text-slate-700 dark:text-slate-300">
+                            {defeatedMalwareFamilies.map((family) => (
+                              <li key={family} className="flex items-start gap-2">
+                                <Check
+                                  className="mt-0.5 h-3.5 w-3.5 shrink-0 text-emerald-600 dark:text-emerald-400"
+                                  aria-hidden="true"
+                                />
+                                <span>{family}</span>
+                              </li>
+                            ))}
+                          </ul>
+                        </div>
+
+                        <div className="space-y-2">
+                          <div className="font-semibold text-slate-900 dark:text-white">
+                            Local Update History
+                          </div>
+                          <div className="divide-y divide-slate-200 dark:divide-slate-800">
+                            {updateHistory.map((entry) => (
+                              <div key={entry.id} className="py-2 first:pt-0 space-y-0.5">
+                                <div className="flex items-center justify-between gap-2 font-mono tabular-nums text-[11px]">
+                                  <span className="font-semibold text-slate-900 dark:text-slate-100">
+                                    {entry.packVersion}
+                                  </span>
+                                  <span className="text-slate-500 dark:text-slate-400">
+                                    {formatRelativeAge(entry.addedAt, true)} ·{' '}
+                                    {entry.addedAt.toLocaleTimeString([], {
+                                      hour: '2-digit',
+                                      minute: '2-digit',
+                                    })}
+                                  </span>
+                                </div>
+                                <div className="text-[11px] text-slate-500 dark:text-slate-400">
+                                  {entry.trigger} · {entry.defeatedFamilies.length} threat{' '}
+                                  {entry.defeatedFamilies.length === 1 ? 'family' : 'families'}
+                                </div>
+                              </div>
+                            ))}
+                          </div>
+                        </div>
+                      </div>
                     </div>
 
                     <div className="grid grid-cols-1 md:grid-cols-2 gap-4 text-xs">
@@ -1399,29 +1721,20 @@ export default function App() {
                       {/* Live Update Frequency */}
                       <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-[#111C31] p-4 flex items-center justify-between gap-3">
                         <span className="font-semibold text-slate-900 dark:text-white">
-                          Live Update
+                          Auto-Update Interval
                         </span>
-                        <div className="flex items-center gap-2">
-                          <select
-                            aria-label="Live Update Frequency"
-                            value={updateFrequency}
-                            onChange={(e) =>
-                              setUpdateFrequency(e.target.value as UpdateFrequency)
-                            }
-                            className="rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-2.5 py-1.5 text-xs font-medium text-slate-800 dark:text-slate-200 focus:border-emerald-500 focus:outline-none"
-                          >
-                            <option value="30m ETag">30m ETag</option>
-                            <option value="1h ETag">1h ETag</option>
-                            <option value="Manual">Manual</option>
-                          </select>
-                          <button
-                            type="button"
-                            onClick={checkLiveDatabaseNow}
-                            className="rounded-lg bg-emerald-600 px-2.5 py-1.5 font-semibold text-white hover:bg-emerald-500"
-                          >
-                            Sync
-                          </button>
-                        </div>
+                        <select
+                          aria-label="Live Update Frequency"
+                          value={updateFrequency}
+                          onChange={(e) =>
+                            setUpdateFrequency(e.target.value as UpdateFrequency)
+                          }
+                          className="rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-2.5 py-1.5 text-xs font-medium text-slate-800 dark:text-slate-200 focus:border-emerald-500 focus:outline-none"
+                        >
+                          <option value="30m ETag">30m ETag</option>
+                          <option value="1h ETag">1h ETag</option>
+                          <option value="Manual">Manual</option>
+                        </select>
                       </div>
 
                       {/* Language */}

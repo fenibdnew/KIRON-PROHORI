@@ -2600,6 +2600,139 @@ Verify SHA-256 in SHA256SUMS.txt
         }
     }
 
+    // =========================================================================
+    // 46. TRANSPARENT LIVE AUTO-UPDATER HISTORY, RELATIVE TIME, DEFEATED FAMILIES & MANUAL CHECK
+    // =========================================================================
+    [Fact]
+    public async Task Test46_LiveAutoUpdater_History_RelativeTime_DefeatedFamilies_AndManualCheck()
+    {
+        var tempDir = Path.Combine(Path.GetTempPath(), $"kp_test46_{Guid.NewGuid():N}");
+        Directory.CreateDirectory(tempDir);
+
+        try
+        {
+            var baseUtc = new DateTimeOffset(2026, 12, 8, 12, 0, 0, TimeSpan.Zero);
+            Assert.Equal("Updated 12 minutes ago", LiveSilentAutoUpdater.FormatRelativeTimestamp(baseUtc.AddMinutes(-12), baseUtc));
+            Assert.Equal("15m ago", LiveSilentAutoUpdater.FormatCompactRelativeAge(baseUtc.AddMinutes(-15), baseUtc));
+            Assert.Equal("Auto-Update Running", LiveSilentAutoUpdater.GetStatusStateLabel(LiveAutoUpdateState.AutoUpdateRunning));
+            Assert.Equal("Up to Date", LiveSilentAutoUpdater.GetStatusStateLabel(LiveAutoUpdateState.UpToDate));
+            Assert.Equal("Important Update Available", LiveSilentAutoUpdater.GetStatusStateLabel(LiveAutoUpdateState.ImportantUpdateAvailable));
+
+            var pipeline = new ModularScanPipeline();
+            var bundleObj = new GitHubThreatDefinitionBundle(
+                BundleVersion: "2026.12.08-pack2",
+                MalwareSha256Hashes: new[] { "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb" },
+                CustomYaraRules: new[]
+                {
+                    new YaraStyleCustomRule(
+                        RuleId: "LIVE-FAM-002",
+                        DetectionName: "Trojan.ClickFix.ZeroDayDropper",
+                        Severity: ThreatSeverity.High,
+                        RequiredLiterals: new[] { "KIRON_CLICKFIX_MARKER_2026" },
+                        Description: "New ClickFix dropper family.",
+                        RiskScore0To100: 94)
+                },
+                DefeatedThreatFamilies: new[]
+                {
+                    "LummaC2 Clipboard Infostealer (2026 Variant)",
+                    "USB Shortcut Worm (.lnk / VBS Dropper)"
+                });
+
+            byte[] bundleBytes = JsonSerializer.SerializeToUtf8Bytes(bundleObj);
+            string bundleSha256 = Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(bundleBytes)).ToLowerInvariant();
+            var manifestObj = new GitHubThreatDefinitionManifest(
+                SchemaVersion: "2.0",
+                ManifestVersion: "2026.12.08-pack2",
+                ReleasedAtUtc: DateTimeOffset.UtcNow,
+                PublisherIdentity: SecureUpdateManager.TrustedPublisherIdentity,
+                DownloadUrl: "https://raw.githubusercontent.com/fenibdnew/KIRON-PROHORI/main/threat-definitions/rules-v2.json",
+                RulesPayloadSha256: bundleSha256,
+                Rsa2048SignatureBase64: "SIGNED_MANIFEST");
+
+            string manifestJson = JsonSerializer.Serialize(manifestObj);
+            string sameVersionReleaseJson = $"{{\"tag_name\":\"v{AboutBrandMetadata.ProductVersion}\",\"assets\":[]}}";
+
+            var stubHandler = new StubHttpMessageHandler(req =>
+            {
+                string url = req.RequestUri?.ToString() ?? string.Empty;
+                string? ifNoneMatch = req.Headers.TryGetValues("If-None-Match", out var vals) ? vals.FirstOrDefault() : null;
+
+                if (url.EndsWith("latest-manifest.json", StringComparison.OrdinalIgnoreCase))
+                {
+                    if (ifNoneMatch == "\"etag-pack2\"")
+                    {
+                        return new System.Net.Http.HttpResponseMessage(System.Net.HttpStatusCode.NotModified);
+                    }
+                    var resp = new System.Net.Http.HttpResponseMessage(System.Net.HttpStatusCode.OK)
+                    {
+                        Content = new StringContent(manifestJson, Encoding.UTF8, "application/json")
+                    };
+                    resp.Headers.ETag = new System.Net.Http.Headers.EntityTagHeaderValue("\"etag-pack2\"");
+                    return resp;
+                }
+
+                if (url.EndsWith("rules-v2.json", StringComparison.OrdinalIgnoreCase))
+                {
+                    return new System.Net.Http.HttpResponseMessage(System.Net.HttpStatusCode.OK)
+                    {
+                        Content = new ByteArrayContent(bundleBytes)
+                    };
+                }
+
+                if (url.EndsWith("releases/latest", StringComparison.OrdinalIgnoreCase))
+                {
+                    if (ifNoneMatch == "\"etag-rel-same\"")
+                    {
+                        return new System.Net.Http.HttpResponseMessage(System.Net.HttpStatusCode.NotModified);
+                    }
+                    var resp = new System.Net.Http.HttpResponseMessage(System.Net.HttpStatusCode.OK)
+                    {
+                        Content = new StringContent(sameVersionReleaseJson, Encoding.UTF8, "application/json")
+                    };
+                    resp.Headers.ETag = new System.Net.Http.Headers.EntityTagHeaderValue("\"etag-rel-same\"");
+                    return resp;
+                }
+
+                return new System.Net.Http.HttpResponseMessage(System.Net.HttpStatusCode.NotFound);
+            });
+
+            using var updater = new LiveSilentAutoUpdater(
+                pipeline,
+                pipeline.NotificationManager,
+                customStateDirectory: tempDir,
+                customHttpHandler: stubHandler);
+
+            var observedStates = new List<LiveAutoUpdateState>();
+            updater.StatusChanged += snap => observedStates.Add(snap.CurrentState);
+
+            // Manual Check #1: Applies verified pack live without restart and records defeated families
+            var manual1 = await updater.CheckAndApplyManualUpdateAsync();
+            Assert.True(manual1.DefinitionsAppliedInMemory);
+            Assert.Equal(LiveAutoUpdateState.UpToDate, manual1.UpdateState);
+            Assert.Contains(LiveAutoUpdateState.AutoUpdateRunning, observedStates);
+            Assert.Contains("LummaC2 Clipboard Infostealer (2026 Variant)", updater.GetDefeatedMalwareFamilies());
+            Assert.Contains("USB Shortcut Worms (.lnk / Autorun.inf / VBScript)", updater.GetDefeatedMalwareFamilies());
+
+            var history = updater.GetUpdateHistory();
+            Assert.True(history.Count >= 2);
+            Assert.Equal("Manual Check", history[0].TriggerSource);
+            Assert.Equal("2026.12.08-pack2", history[0].PackVersion);
+
+            // Manual Check #2: Already current (HTTP 304) -> displays "System is Up to Date (Auto-Update Active)"
+            var manual2 = await updater.CheckAndApplyManualUpdateAsync();
+            Assert.True(manual2.DefinitionsNotModified304);
+            Assert.Equal("System is Up to Date (Auto-Update Active)", manual2.StatusBannerMessage);
+
+            var snapshot = updater.GetStatusSnapshot();
+            Assert.Contains("Auto-Update Active", snapshot.TrayStatusLine);
+            Assert.True(File.Exists(Path.Combine(tempDir, "live-update-history.json")));
+        }
+        finally
+        {
+            Directory.Delete(tempDir, recursive: true);
+        }
+    }
+
     private sealed class StubHttpMessageHandler : System.Net.Http.HttpMessageHandler
     {
         private readonly Func<System.Net.Http.HttpRequestMessage, System.Net.Http.HttpResponseMessage> _responder;

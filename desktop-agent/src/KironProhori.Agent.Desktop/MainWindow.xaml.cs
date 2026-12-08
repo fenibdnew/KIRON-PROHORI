@@ -58,6 +58,7 @@ public partial class MainWindow : Window
     private readonly SafeDnsProtectionGuard _safeDnsGuard;
     private readonly StartupImpactGuard _startupImpactGuard;
     private readonly System.Windows.Threading.DispatcherTimer _toastTimer;
+    private readonly System.Windows.Threading.DispatcherTimer _trayRelativeTimeTimer;
     private bool _gamingSilentModeEnabled;
     private SafeDnsProviderProfile _selectedSafeDnsProfile = SafeDnsProviderProfile.AutomaticDhcp;
 
@@ -70,7 +71,10 @@ public partial class MainWindow : Window
     private readonly CancellationTokenSource _appShutdownCts = new();
     private CancellationTokenSource? _activeScanCts;
     private System.Windows.Forms.NotifyIcon? _systemTrayNotifyIcon;
-    private System.Windows.Forms.ToolStripMenuItem? _trayRealtimeMenuItem;
+    private System.Windows.Forms.ToolStripMenuItem? _trayUpdateStatusMenuItem;
+    private LiveAutoUpdaterStatusSnapshot? _serviceLiveUpdateSnapshot;
+    private bool _isServicePipeConnected;
+    private const string ServiceIpcNamedPipeName = "KironProhori.SecurityService.Ipc.v1";
 
     private const int WmDeviceChange = 0x0219;
     private const int DbtDeviceArrival = 0x8000;
@@ -166,11 +170,23 @@ public partial class MainWindow : Window
             }
         };
 
+        _trayRelativeTimeTimer = new System.Windows.Threading.DispatcherTimer
+        {
+            Interval = TimeSpan.FromSeconds(60)
+        };
+        _trayRelativeTimeTimer.Tick += (_, _) => RefreshLiveUpdateUiAndTray();
+
+        _silentAutoUpdater.StatusChanged += _ =>
+        {
+            Dispatcher.BeginInvoke(new Action(RefreshLiveUpdateUiAndTray));
+        };
+
         LoadLocalUiPreferences();
         ApplyThemePalette();
         ApplyMinimalLabelsForCurrentLanguage();
         UpdateEcoPowerModeBadgeAndLabels();
         InitializeSystemTrayCompanion();
+        RefreshLiveUpdateUiAndTray();
         ShowActiveWorkspaceView(showDashboardHero: true);
 
         // Show First-Run Light Minimal Glass Welcome Screen on first launch only (unless launched via Explorer Right-Click --scan-path)
@@ -185,12 +201,15 @@ public partial class MainWindow : Window
         {
             ApplyWorkAreaBounds();
             SeedInitialRemovableDrivesSnapshot();
+            _trayRelativeTimeTimer.Start();
             _ = StartContextMenuScanPipeServerAsync(_appShutdownCts.Token);
             _ = MonitorUsbDriveArrivalsAsync(_appShutdownCts.Token);
+            _ = RunResidentLiveAutoUpdateSyncLoopAsync(_appShutdownCts.Token);
 
             await RefreshWindowsSecurityPostureAsync();
             await RefreshQuarantineVaultAsync();
             UpdateHeroProtectionBannerState();
+            RefreshLiveUpdateUiAndTray();
 
             var platformCompat = WindowsPlatformCompatibilityDetector.DetectCurrentPlatform();
             await _auditRepository.AppendAuditRecordAsync(
@@ -421,6 +440,8 @@ public partial class MainWindow : Window
         try
         {
             var trayMenu = new System.Windows.Forms.ContextMenuStrip();
+            trayMenu.Opening += (_, _) => RefreshLiveUpdateUiAndTray();
+
             trayMenu.Items.Add("Open KIRON PROHORI", null, (_, _) => RestoreFromSystemTray());
             trayMenu.Items.Add("Quick Scan", null, (_, _) =>
             {
@@ -428,24 +449,25 @@ public partial class MainWindow : Window
                 OnQuickScanClick(this, new RoutedEventArgs());
             });
 
-            _trayRealtimeMenuItem = new System.Windows.Forms.ToolStripMenuItem(
-                "Pause/Resume Real-Time Guard",
+            _trayUpdateStatusMenuItem = new System.Windows.Forms.ToolStripMenuItem(
+                "Auto-Update Active • Last updated just now",
                 null,
                 (_, _) =>
                 {
-                    Dispatcher.Invoke(() =>
-                    {
-                        OnToggleRealtimeEngineClick(this, new RoutedEventArgs());
-                    });
+                    RestoreFromSystemTray();
+                    Dispatcher.Invoke(() => OnSettingsViewClick(this, new RoutedEventArgs()));
                 }
             );
-            trayMenu.Items.Add(_trayRealtimeMenuItem);
+            trayMenu.Items.Add(_trayUpdateStatusMenuItem);
 
             trayMenu.Items.Add("Check for Updates", null, (_, _) =>
             {
-                RestoreFromSystemTray();
-                OnCheckUpdatesClick(this, new RoutedEventArgs());
+                Dispatcher.Invoke(() =>
+                {
+                    _ = RunManualLiveUpdateCheckAsync(openSettingsView: false, triggeredFromTray: true);
+                });
             });
+
             trayMenu.Items.Add(new System.Windows.Forms.ToolStripSeparator());
             trayMenu.Items.Add("Exit", null, (_, _) =>
             {
@@ -475,7 +497,7 @@ public partial class MainWindow : Window
 
             _systemTrayNotifyIcon = new System.Windows.Forms.NotifyIcon
             {
-                Text = "KIRON PROHORI — Windows Security",
+                Text = "KIRON PROHORI • Auto-Update Active",
                 Icon = trayIcon,
                 ContextMenuStrip = trayMenu,
                 Visible = true
@@ -503,6 +525,7 @@ public partial class MainWindow : Window
 
     private void OnMainWindowClosed(object? sender, EventArgs e)
     {
+        _trayRelativeTimeTimer.Stop();
         _appShutdownCts.Cancel();
         _activeScanCts?.Cancel();
         _realTimeMonitor.Dispose();
@@ -513,6 +536,175 @@ public partial class MainWindow : Window
             _systemTrayNotifyIcon.Visible = false;
             _systemTrayNotifyIcon.Dispose();
             _systemTrayNotifyIcon = null;
+        }
+    }
+
+    /// <summary>
+    /// Silently keeps the Tray Companion and Settings screen synchronized with KironProhori.Agent.Service
+    /// via local Named Pipe IPC (or runs the 30-minute BelowNormal ETag check directly in Portable mode).
+    /// </summary>
+    private async Task RunResidentLiveAutoUpdateSyncLoopAsync(CancellationToken cancellationToken)
+    {
+        try
+        {
+            await Task.Delay(TimeSpan.FromSeconds(8), cancellationToken).ConfigureAwait(false);
+
+            while (!cancellationToken.IsCancellationRequested)
+            {
+                var serviceSnap = await TryQueryServiceIpcAsync<LiveAutoUpdaterStatusSnapshot>("GET_UPDATE_STATUS", cancellationToken)
+                    .ConfigureAwait(false);
+
+                if (serviceSnap != null)
+                {
+                    _serviceLiveUpdateSnapshot = serviceSnap;
+                    _isServicePipeConnected = true;
+                    _ = Dispatcher.BeginInvoke(new Action(RefreshLiveUpdateUiAndTray));
+                }
+                else
+                {
+                    _isServicePipeConnected = false;
+                    try
+                    {
+                        await _silentAutoUpdater.RunSilentUpdateCycleAsync(cancellationToken).ConfigureAwait(false);
+                    }
+                    catch (OperationCanceledException)
+                    {
+                        break;
+                    }
+                    catch
+                    {
+                        // Offline fallback stays silent and keeps local protection active
+                    }
+
+                    _ = Dispatcher.BeginInvoke(new Action(RefreshLiveUpdateUiAndTray));
+                }
+
+                await Task.Delay(LiveSilentAutoUpdater.DefaultCheckInterval, cancellationToken).ConfigureAwait(false);
+            }
+        }
+        catch (OperationCanceledException)
+        {
+            // Normal exit
+        }
+    }
+
+    private static async Task<T?> TryQueryServiceIpcAsync<T>(string command, CancellationToken cancellationToken)
+        where T : class
+    {
+        try
+        {
+            using var client = new NamedPipeClientStream(".", ServiceIpcNamedPipeName, PipeDirection.InOut, PipeOptions.Asynchronous);
+            await client.ConnectAsync(450, cancellationToken).ConfigureAwait(false);
+
+            using var writer = new StreamWriter(client, new UTF8Encoding(false), leaveOpen: true) { AutoFlush = true };
+            using var reader = new StreamReader(client, Encoding.UTF8, leaveOpen: true);
+
+            await writer.WriteLineAsync(command.AsMemory(), cancellationToken).ConfigureAwait(false);
+            string? responseJson = await reader.ReadLineAsync(cancellationToken).ConfigureAwait(false);
+            if (string.IsNullOrWhiteSpace(responseJson))
+            {
+                return null;
+            }
+
+            return JsonSerializer.Deserialize<T>(
+                responseJson,
+                new JsonSerializerOptions { PropertyNameCaseInsensitive = true });
+        }
+        catch
+        {
+            return null;
+        }
+    }
+
+    private LiveAutoUpdaterStatusSnapshot GetActiveLiveUpdateSnapshot() =>
+        _isServicePipeConnected && _serviceLiveUpdateSnapshot != null
+            ? _serviceLiveUpdateSnapshot
+            : _silentAutoUpdater.GetStatusSnapshot();
+
+    private void RefreshLiveUpdateUiAndTray()
+    {
+        var snap = GetActiveLiveUpdateSnapshot();
+        string relativeText = LiveSilentAutoUpdater.FormatRelativeTimestamp(snap.LastDefinitionsAddedAtUtc);
+        string compactAge = LiveSilentAutoUpdater.FormatCompactRelativeAge(snap.LastDefinitionsAddedAtUtc);
+        string localTimeText = snap.LastDefinitionsAddedAtUtc.HasValue
+            ? snap.LastDefinitionsAddedAtUtc.Value.ToLocalTime().ToString("yyyy-MM-dd HH:mm")
+            : DateTimeOffset.Now.ToString("yyyy-MM-dd HH:mm");
+
+        string dynamicTrayStatus = snap.CurrentState switch
+        {
+            LiveAutoUpdateState.AutoUpdateRunning => "Auto-Update Running • Checking...",
+            LiveAutoUpdateState.ImportantUpdateAvailable => $"Important Update Available • {snap.LatestKnownAppVersion}",
+            _ => $"Auto-Update Active • Last updated {compactAge}"
+        };
+
+        if (_trayUpdateStatusMenuItem != null)
+        {
+            _trayUpdateStatusMenuItem.Text = dynamicTrayStatus;
+        }
+
+        if (_systemTrayNotifyIcon != null)
+        {
+            string tooltip = $"KIRON PROHORI • {snap.CurrentStateLabel} ({compactAge})";
+            _systemTrayNotifyIcon.Text = tooltip.Length <= 63 ? tooltip : tooltip[..63];
+        }
+
+        if (SettingsUpdateStateBadgeText != null)
+        {
+            SettingsUpdateStateBadgeText.Text = snap.CurrentStateLabel;
+            SettingsUpdateStateBadgeText.Foreground = CreateBrush(snap.CurrentState switch
+            {
+                LiveAutoUpdateState.ImportantUpdateAvailable => "#F59E0B",
+                LiveAutoUpdateState.AutoUpdateRunning => "#38BDF8",
+                _ => "#10B981"
+            });
+        }
+
+        if (SettingsUpdateBannerText != null)
+        {
+            SettingsUpdateBannerText.Text = snap.CurrentState switch
+            {
+                LiveAutoUpdateState.AutoUpdateRunning => "Auto-Update Running — Verifying GitHub threat feeds (BelowNormal priority)...",
+                LiveAutoUpdateState.ImportantUpdateAvailable => $"Important Update Available ({snap.LatestKnownAppVersion}) — Verified Installer Ready",
+                _ => "System is Up to Date (Auto-Update Active)"
+            };
+        }
+
+        if (SettingsLastUpdatedTimeText != null)
+        {
+            string modeLabel = _isServicePipeConnected ? "Service Connected" : "30m ETag Silent Auto-Update";
+            SettingsLastUpdatedTimeText.Text = $"{relativeText} (Local: {localTimeText}) · Pack {snap.AppliedDefinitionsVersion} · {modeLabel}";
+        }
+
+        if (SettingsDefeatedThreatsListBox != null)
+        {
+            SettingsDefeatedThreatsListBox.Items.Clear();
+            var families = snap.DefeatedMalwareFamilies is { Count: > 0 }
+                ? snap.DefeatedMalwareFamilies
+                : LiveSilentAutoUpdater.BaselineDefeatedMalwareFamilies;
+            foreach (var family in families)
+            {
+                SettingsDefeatedThreatsListBox.Items.Add($"✓ {family}");
+            }
+        }
+
+        if (SettingsUpdateHistoryListBox != null)
+        {
+            SettingsUpdateHistoryListBox.Items.Clear();
+            var history = snap.UpdateHistory;
+            if (history is { Count: > 0 })
+            {
+                foreach (var entry in history.Take(8))
+                {
+                    string rel = LiveSilentAutoUpdater.FormatRelativeTimestamp(entry.AddedAtUtc);
+                    string loc = entry.AddedAtUtc.ToLocalTime().ToString("HH:mm");
+                    SettingsUpdateHistoryListBox.Items.Add(
+                        $"{entry.PackVersion} · {rel} ({loc}) · {entry.TriggerSource} · {entry.DefeatedMalwareFamilies.Count} threat families");
+                }
+            }
+            else
+            {
+                SettingsUpdateHistoryListBox.Items.Add("Built-in baseline definitions active (Auto-Update Active).");
+            }
         }
     }
 
@@ -1336,12 +1528,7 @@ public partial class MainWindow : Window
         {
             ToggleRealtimeLabel.Text = _realTimeMonitor.IsMonitoringActive ? "Guard ON" : "Guard OFF";
         }
-        if (_trayRealtimeMenuItem != null)
-        {
-            _trayRealtimeMenuItem.Text = _realTimeMonitor.IsMonitoringActive
-                ? "Pause Real-Time Guard (Active)"
-                : "Resume Real-Time Guard";
-        }
+        RefreshLiveUpdateUiAndTray();
         RightPanelHeaderText.Text = $"USER-MODE REAL-TIME FILE PROTECTION ({(_realTimeMonitor.IsMonitoringActive ? "ACTIVE" : "READY")})";
         QuarantineListBox.Items.Clear();
         var events = _realTimeMonitor.GetEventHistory();
@@ -1655,77 +1842,143 @@ public partial class MainWindow : Window
         ShowActionToast(activeAlerts.Count > 0 ? $"{activeAlerts.Count} camera/mic active" : "Camera & Mic idle", isWarning: activeAlerts.Count > 0);
     }
 
+    private async void OnSettingsCheckAndUpdateNowClick(object sender, RoutedEventArgs e)
+    {
+        await RunManualLiveUpdateCheckAsync(openSettingsView: true, triggeredFromTray: false);
+    }
+
     private async void OnCheckUpdatesClick(object sender, RoutedEventArgs e)
     {
         ShowActiveWorkspaceView(showScannerInspector: true, isUpdatesTab: true);
         CurrentSectionTitle.Text = IsBengaliLanguage ? "আপডেট" : "Update";
-        ActiveScanBannerTitle.Text = "LIVE SILENT AUTO-UPDATER (ETAG)";
-        ActiveScanLivePathText.Text = "Checking GitHub Releases & rules via HTTP ETag...";
-        RightPanelHeaderText.Text = "UPDATE STATUS & HISTORY";
+        ActiveScanBannerTitle.Text = "LIVE SILENT AUTO-UPDATER (30M ETAG)";
+        ActiveScanLivePathText.Text = "Auto-Update Running — Verifying GitHub threat definitions (SHA-256)...";
+        RightPanelHeaderText.Text = "UPDATE STATUS & DEFEATED THREATS";
         QuarantineListBox.Items.Clear();
         QuarantineListBox.Items.Add($"Installed Version: v{AboutBrandMetadata.ProductVersion}");
-        QuarantineListBox.Items.Add("Querying GitHub with HTTP ETag (If-None-Match)...");
+        QuarantineListBox.Items.Add("Status: Auto-Update Running (HTTP ETag If-None-Match)...");
+
+        await RunManualLiveUpdateCheckAsync(openSettingsView: false, triggeredFromTray: false);
+    }
+
+    private async Task RunManualLiveUpdateCheckAsync(bool openSettingsView, bool triggeredFromTray)
+    {
+        if (openSettingsView)
+        {
+            ShowActiveWorkspaceView(showSettings: true);
+            CurrentSectionTitle.Text = IsBengaliLanguage ? "সেটিংস" : "Settings";
+        }
+
+        if (SettingsCheckUpdateNowBtn != null)
+        {
+            SettingsCheckUpdateNowBtn.IsEnabled = false;
+            SettingsCheckUpdateNowBtn.Content = "Checking...";
+        }
+
+        if (SettingsUpdateStateBadgeText != null)
+        {
+            SettingsUpdateStateBadgeText.Text = "Auto-Update Running";
+            SettingsUpdateStateBadgeText.Foreground = CreateBrush("#38BDF8");
+        }
+        if (SettingsUpdateBannerText != null)
+        {
+            SettingsUpdateBannerText.Text = "Auto-Update Running — Checking verified GitHub feeds...";
+        }
 
         try
         {
-            var cycle = await _silentAutoUpdater.RunSilentUpdateCycleAsync(_appShutdownCts.Token);
-
-            QuarantineListBox.Items.Clear();
-            QuarantineListBox.Items.Add($"Installed Version: v{cycle.CurrentAppVersion}");
-            QuarantineListBox.Items.Add($"Definitions Active: {cycle.AppliedDefinitionsVersion}");
-            QuarantineListBox.Items.Add($"Latest GitHub Release: {cycle.LatestAppVersion} (HTTP {(cycle.ReleaseNotModified304 ? "304 Not Modified" : cycle.ReleaseHttpStatusCode.ToString())})");
-
-            if (cycle.DefinitionsAppliedInMemory)
+            // Prefer KironProhori.Agent.Service over local Named Pipe if installed; otherwise run directly in-process
+            var serviceCycle = await TryQueryServiceIpcAsync<SilentAutoUpdateCycleReport>("CHECK_UPDATES_NOW", _appShutdownCts.Token);
+            SilentAutoUpdateCycleReport cycle;
+            if (serviceCycle != null)
             {
-                QuarantineListBox.Items.Add($"[LIVE RULES APPLIED] +{cycle.AppliedSha256Count} SHA-256 hashes, +{cycle.AppliedCustomYaraCount} YARA rules verified & loaded in memory.");
-            }
-
-            if (cycle.IsNewAppVersionAvailable)
-            {
-                QuarantineListBox.Items.Add($"[UPDATE AVAILABLE] Direct installer: {cycle.DirectInstallerDownloadUrl}");
-                QuarantineListBox.Items.Add("SHA-256 Manifest: https://github.com/fenibdnew/KIRON-PROHORI/releases/latest/download/SHA256SUMS.txt");
-            }
-            else if (cycle.IsOfflineFallback)
-            {
-                QuarantineListBox.Items.Add("[OFFLINE FALLBACK] Local definitions remain 100% active without internet.");
+                cycle = serviceCycle;
+                _isServicePipeConnected = true;
+                var refreshedSnap = await TryQueryServiceIpcAsync<LiveAutoUpdaterStatusSnapshot>("GET_UPDATE_STATUS", _appShutdownCts.Token);
+                if (refreshedSnap != null)
+                {
+                    _serviceLiveUpdateSnapshot = refreshedSnap;
+                }
             }
             else
             {
-                QuarantineListBox.Items.Add("[UP TO DATE] You are running the latest verified version.");
+                _isServicePipeConnected = false;
+                cycle = await _silentAutoUpdater.CheckAndApplyManualUpdateAsync(_appShutdownCts.Token);
+            }
+
+            RefreshLiveUpdateUiAndTray();
+
+            string relativeAdded = LiveSilentAutoUpdater.FormatRelativeTimestamp(cycle.LastDefinitionsAddedAtUtc);
+            string localAdded = cycle.LastDefinitionsAddedAtUtc.HasValue
+                ? cycle.LastDefinitionsAddedAtUtc.Value.ToLocalTime().ToString("yyyy-MM-dd HH:mm")
+                : DateTimeOffset.Now.ToString("yyyy-MM-dd HH:mm");
+
+            if (!openSettingsView && QuarantineListBox != null)
+            {
+                QuarantineListBox.Items.Clear();
+                QuarantineListBox.Items.Add($"Status: {cycle.StatusBannerMessage}");
+                QuarantineListBox.Items.Add($"Last Definition Pack Added: {relativeAdded} (Local: {localAdded}) · Pack {cycle.AppliedDefinitionsVersion}");
+                QuarantineListBox.Items.Add($"Installed App: v{cycle.CurrentAppVersion} · Latest GitHub Release: {cycle.LatestAppVersion} (HTTP {(cycle.ReleaseNotModified304 ? "304 Not Modified" : cycle.ReleaseHttpStatusCode.ToString())})");
+
+                if (cycle.DefinitionsAppliedInMemory)
+                {
+                    QuarantineListBox.Items.Add($"[APPLIED LIVE WITHOUT RESTART] +{cycle.AppliedSha256Count} SHA-256 hashes, +{cycle.AppliedCustomYaraCount} YARA rules verified.");
+                }
+
+                if (cycle.IsNewAppVersionAvailable)
+                {
+                    QuarantineListBox.Items.Add($"[IMPORTANT UPDATE AVAILABLE] Direct installer: {cycle.DirectInstallerDownloadUrl}");
+                }
+
+                if (cycle.DefeatedMalwareFamilies is { Count: > 0 })
+                {
+                    QuarantineListBox.Items.Add("--- Defeated Malware Families (Old & New) ---");
+                    foreach (var family in cycle.DefeatedMalwareFamilies)
+                    {
+                        QuarantineListBox.Items.Add($"✓ {family}");
+                    }
+                }
             }
 
             if (TileUpdateBadgeText != null)
             {
-                TileUpdateBadgeText.Text = cycle.IsNewAppVersionAvailable ? cycle.LatestAppVersion : "LATEST";
+                TileUpdateBadgeText.Text = cycle.IsNewAppVersionAvailable ? cycle.LatestAppVersion : "UP TO DATE";
             }
 
-            ActiveScanLivePathText.Text = cycle.Summary;
-            StatusFooterText.Text = cycle.Summary;
-            ShowActionToast(
-                cycle.IsNewAppVersionAvailable
-                    ? $"Update available: {cycle.LatestAppVersion}"
-                    : cycle.DefinitionsAppliedInMemory
-                        ? $"Rules updated ({cycle.AppliedDefinitionsVersion})"
-                        : cycle.IsOfflineFallback
-                            ? "Offline — local definitions active"
-                            : "Up to date (304 / Verified)",
-                isWarning: cycle.IsNewAppVersionAvailable || cycle.IsOfflineFallback);
+            ActiveScanLivePathText.Text = cycle.StatusBannerMessage;
+            StatusFooterText.Text = $"{cycle.StatusBannerMessage} · {relativeAdded}";
+
+            string toastText = cycle.IsNewAppVersionAvailable
+                ? $"Important Update Available: {cycle.LatestAppVersion}"
+                : cycle.DefinitionsAppliedInMemory
+                    ? $"Updated live ({cycle.AppliedDefinitionsVersion}) — no restart needed"
+                    : "System is Up to Date (Auto-Update Active)";
+
+            ShowActionToast(toastText, isWarning: cycle.IsNewAppVersionAvailable || cycle.IsOfflineFallback);
+
+            if (triggeredFromTray)
+            {
+                ShowTrayNotification(
+                    "KIRON PROHORI — Live Auto-Update",
+                    $"{toastText} ({relativeAdded}).",
+                    cycle.IsNewAppVersionAvailable
+                        ? System.Windows.Forms.ToolTipIcon.Warning
+                        : System.Windows.Forms.ToolTipIcon.Info);
+            }
         }
         catch
         {
-            QuarantineListBox.Items.Clear();
-            QuarantineListBox.Items.Add($"Installed Version: v{AboutBrandMetadata.ProductVersion} (Offline Mode)");
-            QuarantineListBox.Items.Add($"Direct Download: {LiveSilentAutoUpdater.DefaultDirectInstallerFallbackUrl}");
-            ActiveScanLivePathText.Text = "Offline — local definitions active";
+            RefreshLiveUpdateUiAndTray();
+            StatusFooterText.Text = "Offline — local definitions active (Auto-Update Active)";
             ShowActionToast("Offline — local definitions active", isWarning: true);
         }
-
-        var history = _updateManager.GetUpdateHistory();
-        foreach (var rec in history)
+        finally
         {
-            QuarantineListBox.Items.Add(
-                $"{rec.ExecutedAtUtc:yyyy-MM-dd HH:mm} | {rec.ComponentId} {rec.TargetVersion} | {rec.Status} | {rec.Notes}"
-            );
+            if (SettingsCheckUpdateNowBtn != null)
+            {
+                SettingsCheckUpdateNowBtn.IsEnabled = true;
+                SettingsCheckUpdateNowBtn.Content = "Check & Update Now";
+            }
         }
     }
 
@@ -1821,6 +2074,7 @@ public partial class MainWindow : Window
             SettingsPerformanceProfileText.Text =
                 $"{(_performanceGuard.EcoPowerModeEnabled ? "Eco ON" : "Balanced")} · CPU ≤ {_performanceGuard.MaxCpuLimitPercent}%";
         }
+        RefreshLiveUpdateUiAndTray();
     }
 
     private void OnAboutViewClick(object sender, RoutedEventArgs e)

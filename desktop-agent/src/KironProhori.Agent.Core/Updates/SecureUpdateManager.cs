@@ -447,6 +447,8 @@ public sealed record GitHubThreatDefinitionManifest(
 public sealed record GitHubThreatDefinitionBundle(
     string BundleVersion,
     IReadOnlyList<string> MalwareSha256Hashes,
-    IReadOnlyList<KironProhori.Agent.Core.Scanning.YaraStyleCustomRule> CustomYaraRules
+    IReadOnlyList<KironProhori.Agent.Core.Scanning.YaraStyleCustomRule> CustomYaraRules,
+    IReadOnlyList<string>? DefeatedThreatFamilies = null
 );
+
 
