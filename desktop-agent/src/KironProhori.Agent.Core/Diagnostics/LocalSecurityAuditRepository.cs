@@ -10,6 +10,8 @@ using System.Text.Json;
 using System.Threading;
 using System.Threading.Tasks;
 using KironProhori.Agent.Core.Models;
+using KironProhori.Agent.Core.Performance;
+using KironProhori.Agent.Core.WindowsSecurity;
 
 namespace KironProhori.Agent.Core.Diagnostics;
 
@@ -271,6 +273,45 @@ public sealed class ProcessAndMemorySecurityInspector
 
         return list;
     }
+
+    /// <summary>
+    /// Zero-Lag Memory &amp; Process Inspection: executes strictly off the UI thread via Task.Run at ThreadPriority.BelowNormal
+    /// while verifying Windows Authenticode signatures so OS binaries are strictly protected.
+    /// </summary>
+    public Task<IReadOnlyList<ProcessSecurityInspectionEntry>> InspectRunningProcessesAsync(
+        int maxEntries = 60,
+        CancellationToken cancellationToken = default) =>
+        PerformanceProtectionGuard.RunBelowNormalBackgroundAsync<IReadOnlyList<ProcessSecurityInspectionEntry>>(() =>
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            var raw = InspectRunningProcesses(maxEntries);
+            var verified = new List<ProcessSecurityInspectionEntry>(raw.Count);
+            foreach (var entry in raw)
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                bool isProtectedOs = entry.IsCriticalWindowsSystemProcess;
+                if (!isProtectedOs && !string.IsNullOrWhiteSpace(entry.ExecutablePath) && File.Exists(entry.ExecutablePath))
+                {
+                    var sig = AuthenticodeSignatureVerifier.VerifyFileSignature(entry.ExecutablePath);
+                    if (sig.IsProtectedSystemBinary || sig.IsMicrosoftSigned)
+                    {
+                        isProtectedOs = true;
+                    }
+                }
+
+                verified.Add(isProtectedOs
+                    ? entry with
+                    {
+                        IsCriticalWindowsSystemProcess = true,
+                        RiskScore = 0,
+                        CanRequestUserApprovedTermination = false,
+                        RiskAssessment = "Authenticode-verified Windows/Microsoft system process (strictly protected)."
+                    }
+                    : entry);
+            }
+
+            return verified;
+        }, cancellationToken);
 
     // =========================================================================
     // PHASE 5 — ADVANCED DEFENSE: BEHAVIORAL PARENT-CHILD PROCESS DETECTION,

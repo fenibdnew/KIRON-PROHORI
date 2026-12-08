@@ -142,6 +142,53 @@ public sealed class SmartNotificationManager
     }
 
     /// <summary>
+    /// Creates a clean, non-intrusive, deduplicated notification when a newer verified KIRON PROHORI .exe release is published on GitHub.
+    /// Never auto-executes downloaded installers.
+    /// </summary>
+    public SmartNotificationEvent? TryNotifyAppUpdateAvailable(
+        string latestVersionTag,
+        string installerDownloadUrl,
+        string releaseSummary = "Verified GitHub Release")
+    {
+        if (string.IsNullOrWhiteSpace(latestVersionTag)) return null;
+
+        string dedupKey = $"APP_UPDATE|{latestVersionTag.Trim().ToLowerInvariant()}";
+        var now = DateTimeOffset.UtcNow;
+
+        if (_deduplicationMap.TryGetValue(dedupKey, out var lastNotified) &&
+            (now - lastNotified) < TimeSpan.FromHours(12))
+        {
+            return null;
+        }
+
+        _deduplicationMap[dedupKey] = now;
+        var notification = new SmartNotificationEvent(
+            NotificationId: $"UPD-{Guid.NewGuid():N}"[..16].ToUpperInvariant(),
+            Title: AboutBrandMetadata.ProductName,
+            EventHeading: "New App Version Available",
+            ThreatName: $"KIRON PROHORI {latestVersionTag}",
+            FileLocation: installerDownloadUrl,
+            DetectionSource: releaseSummary,
+            RecommendedAction: "Download Verified Installer (.exe)",
+            Sha256Hash: "VERIFY_VIA_SHA256SUMS",
+            SoundPlayed: false,
+            SoundVolumePercent: 0,
+            CreatedAtUtc: now,
+            WebsiteDomain: "github.com",
+            FileName: "KIRON-PROHORI-Setup-x64.exe",
+            StatusLabel: $"Update Available ({latestVersionTag})",
+            AvailableActions: new[] { "Open Update Center", "Dismiss" }
+        );
+
+        lock (_lock)
+        {
+            _history.Insert(0, notification);
+        }
+
+        return notification;
+    }
+
+    /// <summary>
     /// Generates an original, short (280 ms), gentle two-tone harmonic chime as an in-memory 16-bit PCM WAV stream
     /// scaled by VolumePercent (0..100). No external audio files or loud jarring sirens.
     /// </summary>

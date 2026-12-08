@@ -149,59 +149,62 @@ public static class UsbAutoHealAndVaccineGuard
             throw new DirectoryNotFoundException($"USB drive root directory does not exist: '{driveRootPath}'");
         }
 
-        string normalizedRoot = Path.GetFullPath(driveRootPath);
-        var scanReport = await scanPipeline.ScanDirectoriesAsync(
-            ScanType.CustomFolderScan,
-            new[] { normalizedRoot },
-            cancellationToken: cancellationToken).ConfigureAwait(false);
-
-        int quarantinedCount = 0;
-        var neutralizer = new AutoNeutralizeGuard { IsAutoNeutralizeEnabled = autoQuarantineThreats };
-
-        if (autoQuarantineThreats)
+        return await PerformanceProtectionGuard.RunBelowNormalBackgroundAsync(async () =>
         {
-            foreach (var finding in scanReport.Findings)
+            string normalizedRoot = Path.GetFullPath(driveRootPath);
+            var scanReport = await scanPipeline.ScanDirectoriesAsync(
+                ScanType.CustomFolderScan,
+                new[] { normalizedRoot },
+                cancellationToken: cancellationToken).ConfigureAwait(false);
+
+            int quarantinedCount = 0;
+            var neutralizer = new AutoNeutralizeGuard { IsAutoNeutralizeEnabled = autoQuarantineThreats };
+
+            if (autoQuarantineThreats)
             {
-                bool isUsbOrConfirmed =
-                    finding.Verdict == DetectionVerdict.ConfirmedDetection ||
-                    finding.DetectionName.Contains("UsbWorm", StringComparison.OrdinalIgnoreCase) ||
-                    finding.FileName.EndsWith(".lnk", StringComparison.OrdinalIgnoreCase) ||
-                    finding.FileName.Equals("autorun.inf", StringComparison.OrdinalIgnoreCase);
-
-                if (!isUsbOrConfirmed || !File.Exists(finding.FilePath)) continue;
-
-                var res = await neutralizer.TryNeutralizeThreatAsync(
-                    finding,
-                    quarantineManager,
-                    isConfirmedOrUsbThreat: true,
-                    cancellationToken).ConfigureAwait(false);
-
-                if (res.Quarantined)
+                foreach (var finding in scanReport.Findings)
                 {
-                    quarantinedCount++;
+                    bool isUsbOrConfirmed =
+                        finding.Verdict == DetectionVerdict.ConfirmedDetection ||
+                        finding.DetectionName.Contains("UsbWorm", StringComparison.OrdinalIgnoreCase) ||
+                        finding.FileName.EndsWith(".lnk", StringComparison.OrdinalIgnoreCase) ||
+                        finding.FileName.Equals("autorun.inf", StringComparison.OrdinalIgnoreCase);
+
+                    if (!isUsbOrConfirmed || !File.Exists(finding.FilePath)) continue;
+
+                    var res = await neutralizer.TryNeutralizeThreatAsync(
+                        finding,
+                        quarantineManager,
+                        isConfirmedOrUsbThreat: true,
+                        cancellationToken).ConfigureAwait(false);
+
+                    if (res.Quarantined)
+                    {
+                        quarantinedCount++;
+                    }
                 }
             }
-        }
 
-        // Unhide user folders hidden by USB shortcut worms (never touches System Volume Information / $RECYCLE.BIN)
-        var unhiddenFolders = ModularScanPipeline.RecoverHiddenUsbFolders(normalizedRoot);
-        bool vaccinated = IsUsbDriveVaccinated(normalizedRoot);
+            // Unhide user folders hidden by USB shortcut worms (never touches System Volume Information / $RECYCLE.BIN)
+            var unhiddenFolders = ModularScanPipeline.RecoverHiddenUsbFolders(normalizedRoot);
+            bool vaccinated = IsUsbDriveVaccinated(normalizedRoot);
 
-        string summary =
-            $"USB Auto-Heal finished on '{normalizedRoot}': {scanReport.FilesScanned} file(s) scanned, " +
-            $"{scanReport.Findings.Count} threat(s) detected, {quarantinedCount} quarantined, " +
-            $"{unhiddenFolders.Count} hidden folder(s) restored. Vaccine: {(vaccinated ? "ACTIVE" : "Not Applied")}.";
+            string summary =
+                $"USB Auto-Heal finished on '{normalizedRoot}': {scanReport.TotalFilesScanned} file(s) scanned, " +
+                $"{scanReport.Findings.Count} threat(s) detected, {quarantinedCount} quarantined, " +
+                $"{unhiddenFolders.Count} hidden folder(s) restored. Vaccine: {(vaccinated ? "ACTIVE" : "Not Applied")}.";
 
-        return new UsbAutoHealReport(
-            DriveRootPath: normalizedRoot,
-            FilesScanned: scanReport.FilesScanned,
-            ThreatsDetected: scanReport.Findings.Count,
-            ThreatsQuarantined: quarantinedCount,
-            UnhiddenUserFolders: unhiddenFolders,
-            IsDriveVaccinated: vaccinated,
-            Summary: summary,
-            CompletedAtUtc: DateTimeOffset.UtcNow
-        );
+            return new UsbAutoHealReport(
+                DriveRootPath: normalizedRoot,
+                FilesScanned: scanReport.TotalFilesScanned,
+                ThreatsDetected: scanReport.Findings.Count,
+                ThreatsQuarantined: quarantinedCount,
+                UnhiddenUserFolders: unhiddenFolders,
+                IsDriveVaccinated: vaccinated,
+                Summary: summary,
+                CompletedAtUtc: DateTimeOffset.UtcNow
+            );
+        }, cancellationToken).ConfigureAwait(false);
     }
 
     public static bool IsUsbDriveVaccinated(string driveRootPath)

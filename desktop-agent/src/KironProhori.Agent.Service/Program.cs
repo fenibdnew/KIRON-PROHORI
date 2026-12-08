@@ -67,6 +67,9 @@ public static class Program
                 services.AddSingleton<SystemSecurityHardeningAuditor>();
                 services.AddSingleton<NativeMessagingDownloadGuard>();
                 services.AddSingleton<SecureUpdateManager>();
+                services.AddSingleton<LiveSilentAutoUpdater>();
+                services.AddSingleton<SafeDnsProtectionGuard>();
+                services.AddSingleton<StartupImpactGuard>();
                 services.AddSingleton<ScheduledScanCoordinator>();
                 services.AddSingleton<WindowsSecurityMonitor>();
                 services.AddSingleton<ErrorDiagnosticsManager>();
@@ -91,6 +94,8 @@ public sealed class KironProhoriBackgroundWorker : BackgroundService
     private readonly QuarantineManager _quarantineManager;
     private readonly ExclusionManager _exclusionManager;
     private readonly SecureUpdateManager _updateManager;
+    private readonly LiveSilentAutoUpdater _silentAutoUpdater;
+    private readonly SafeDnsProtectionGuard _safeDnsGuard;
     private readonly WindowsSecurityMonitor _windowsSecurityMonitor;
     private readonly ErrorDiagnosticsManager _diagnostics;
     private readonly LocalSecurityAuditRepository _auditRepository;
@@ -107,7 +112,9 @@ public sealed class KironProhoriBackgroundWorker : BackgroundService
         WindowsSecurityMonitor windowsSecurityMonitor,
         ErrorDiagnosticsManager diagnostics,
         LocalSecurityAuditRepository? auditRepository = null,
-        RansomwareShieldMonitor? ransomwareShield = null)
+        RansomwareShieldMonitor? ransomwareShield = null,
+        LiveSilentAutoUpdater? silentAutoUpdater = null,
+        SafeDnsProtectionGuard? safeDnsGuard = null)
     {
         _logger = logger;
         _scanPipeline = scanPipeline;
@@ -117,6 +124,8 @@ public sealed class KironProhoriBackgroundWorker : BackgroundService
         _quarantineManager = quarantineManager;
         _exclusionManager = exclusionManager;
         _updateManager = updateManager;
+        _silentAutoUpdater = silentAutoUpdater ?? new LiveSilentAutoUpdater(scanPipeline);
+        _safeDnsGuard = safeDnsGuard ?? new SafeDnsProtectionGuard();
         _windowsSecurityMonitor = windowsSecurityMonitor;
         _diagnostics = diagnostics;
         _auditRepository = auditRepository ?? new LocalSecurityAuditRepository();
@@ -169,8 +178,9 @@ public sealed class KironProhoriBackgroundWorker : BackgroundService
             protectedWatchers,
             deployedCanaries.Count);
 
-        // 5. Run Local Named Pipe IPC loop for Desktop UI and Native Messaging Host status synchronization
+        // 5. Run Local Named Pipe IPC loop and 30-Minute Silent ETag Auto-Updater loop in background
         Task ipcTask = RunLocalNamedPipeServerLoopAsync(stoppingToken);
+        Task autoUpdateTask = RunSilentAutoUpdaterLoopAsync(stoppingToken);
 
         var knownRemovableDrives = DriveInfo.GetDrives()
             .Where(d => d.DriveType == DriveType.Removable && d.IsReady)
@@ -227,7 +237,49 @@ public sealed class KironProhoriBackgroundWorker : BackgroundService
             _ransomwareShield.CleanupCanaryDecoyFiles();
             _ransomwareShield.Dispose();
             await ipcTask.ConfigureAwait(false);
+            await autoUpdateTask.ConfigureAwait(false);
+            _silentAutoUpdater.Dispose();
             _logger.LogInformation("{Service} stopped cleanly.", Program.WindowsServiceName);
+        }
+    }
+
+    private async Task RunSilentAutoUpdaterLoopAsync(CancellationToken stoppingToken)
+    {
+        try
+        {
+            // Short startup grace delay so Windows boot stays completely snappy
+            await Task.Delay(TimeSpan.FromSeconds(10), stoppingToken).ConfigureAwait(false);
+
+            while (!stoppingToken.IsCancellationRequested)
+            {
+                try
+                {
+                    var report = await _silentAutoUpdater.RunSilentUpdateCycleAsync(stoppingToken).ConfigureAwait(false);
+                    _logger.LogInformation("Silent Auto-Updater cycle: {Summary}", report.Summary);
+                    if (report.IsNewAppVersionAvailable)
+                    {
+                        _logger.LogInformation(
+                            "New KIRON PROHORI release available: {Latest} (Current: {Current}) — {Url}",
+                            report.LatestAppVersion,
+                            report.CurrentAppVersion,
+                            report.DirectInstallerDownloadUrl);
+                    }
+                }
+                catch (OperationCanceledException)
+                {
+                    break;
+                }
+                catch (Exception ex)
+                {
+                    _logger.LogWarning(ex, "Silent Auto-Updater fell back safely to local offline definitions.");
+                }
+
+                await Task.Delay(LiveSilentAutoUpdater.DefaultCheckInterval, stoppingToken).ConfigureAwait(false);
+            }
+        }
+        catch (OperationCanceledException)
+        {
+            // Normal service shutdown
         }
     }
 
@@ -283,10 +335,18 @@ public sealed class KironProhoriBackgroundWorker : BackgroundService
             return _auditRepository.ExportToJson();
         }
 
+        if (string.Equals(command, "CHECK_UPDATES_NOW", StringComparison.OrdinalIgnoreCase))
+        {
+            var cycle = await _silentAutoUpdater.RunSilentUpdateCycleAsync(cancellationToken).ConfigureAwait(false);
+            return JsonSerializer.Serialize(cycle);
+        }
+
         var entries = await _quarantineManager.ListQuarantineEntriesAsync(cancellationToken).ConfigureAwait(false);
         var platformReport = WindowsPlatformCompatibilityDetector.DetectCurrentPlatform();
         var defenderSnapshot = _windowsSecurityMonitor.GetSecuritySnapshot();
         var auditRecords = _auditRepository.GetRecords();
+        var updaterStatus = _silentAutoUpdater.GetStatusSnapshot();
+        var activeDnsAdapters = _safeDnsGuard.GetActiveAdapterDnsSnapshots();
 
         var statusPayload = new
         {
@@ -309,6 +369,31 @@ public sealed class KironProhoriBackgroundWorker : BackgroundService
                 microsoftDefenderStatus = defenderSnapshot.MicrosoftDefenderStatus,
                 realTimeProtectionEnabled = defenderSnapshot.RealTimeProtectionEnabled,
                 zeroSystemModificationsGuaranteed = defenderSnapshot.ZeroSystemModificationsGuaranteed
+            },
+            silentAutoUpdater = new
+            {
+                intervalMinutes = (int)LiveSilentAutoUpdater.DefaultCheckInterval.TotalMinutes,
+                appliedDefinitionsVersion = updaterStatus.AppliedDefinitionsVersion,
+                latestKnownAppVersion = updaterStatus.LatestKnownAppVersion,
+                isNewAppVersionAvailable = updaterStatus.IsNewAppVersionAvailable,
+                directInstallerDownloadUrl = updaterStatus.DirectInstallerDownloadUrl,
+                etagCachingActive = !string.IsNullOrWhiteSpace(updaterStatus.CachedDefinitionsETag) ||
+                                    !string.IsNullOrWhiteSpace(updaterStatus.CachedReleaseETag),
+                lastCycleOfflineFallback = updaterStatus.LastCycleWasOfflineFallback,
+                lastSummary = updaterStatus.LastSummary
+            },
+            safeDns = new
+            {
+                activeAdapterCount = activeDnsAdapters.Count,
+                protectedAdapters = activeDnsAdapters.Count(a => a.DetectedProfile != SafeDnsProviderProfile.AutomaticDhcp),
+                hasRollbackBackup = _safeDnsGuard.HasSavedBackupSnapshot()
+            },
+            zeroLagPerformance = new
+            {
+                streamingBufferBytes = PerformanceProtectionGuard.StreamingBufferSizeBytes,
+                maxDegreeOfParallelism = _scanPipeline.PerformanceGuard.ComputeEffectiveParallelism(),
+                fullscreenAutoThrottleActive = _scanPipeline.PerformanceGuard.IsFullscreenAutoThrottleActive,
+                highCpuAutoThrottleActive = _scanPipeline.PerformanceGuard.IsHighCpuLoadDetected
             },
             realTimeMonitoringActive = _realTimeMonitor.IsMonitoringActive,
             canaryDecoysArmed = _ransomwareShield.DeployedCanaryCount,

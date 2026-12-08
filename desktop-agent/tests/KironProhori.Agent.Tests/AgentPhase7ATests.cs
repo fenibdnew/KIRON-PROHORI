@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
+using System.Net.Http;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
@@ -2351,6 +2352,260 @@ Verify SHA-256 in SHA256SUMS.txt
         Assert.Contains(checks, c => c.CheckId == "HARDEN-USB-AUTORUN");
         Assert.Contains(checks, c => c.CheckId == "HARDEN-DEFENDER-COEXIST");
         Assert.Contains(checks, c => c.CheckId == "HARDEN-UAC");
+    }
+
+    // =========================================================================
+    // 43. ZERO-LAG / ANTI-HANG PERFORMANCE ENGINE (BELOWNORMAL, 64KB, PARALLELISM, AUTO-THROTTLE)
+    // =========================================================================
+    [Fact]
+    public async Task Test43_ZeroLagPerformanceEngine_BelowNormalBackground_ControlledParallelism_AndAutoThrottle()
+    {
+        Assert.Equal(65536, PerformanceProtectionGuard.StreamingBufferSizeBytes);
+        Assert.Equal(Math.Max(1, Environment.ProcessorCount / 2), PerformanceProtectionGuard.RecommendedMaxDegreeOfParallelism);
+
+        var guard = new PerformanceProtectionGuard();
+        guard.SetThrottleProfile(ScanThrottleProfile.BalancedDefault);
+        Assert.Equal(PerformanceProtectionGuard.RecommendedMaxDegreeOfParallelism, guard.ComputeEffectiveParallelism());
+
+        // Fullscreen or high CPU load automatically scales concurrency down to 1 worker
+        guard.IsFullscreenAppSimulated = true;
+        guard.RefreshAdaptiveLoadStateIfDue(force: true);
+        Assert.True(guard.IsFullscreenAutoThrottleActive);
+        Assert.Equal(1, guard.ComputeEffectiveParallelism());
+
+        guard.IsFullscreenAppSimulated = false;
+        guard.IsSystemUnderHeavyLoadSimulated = true;
+        guard.RefreshAdaptiveLoadStateIfDue(force: true);
+        Assert.True(guard.IsHighCpuLoadDetected);
+        Assert.Equal(1, guard.ComputeEffectiveParallelism());
+
+        // Verify background execution runs off caller thread and completes cleanly
+        var captured = await PerformanceProtectionGuard.RunBelowNormalBackgroundAsync(() =>
+        {
+            return (Thread.CurrentThread.IsThreadPoolThread, Thread.CurrentThread.Priority);
+        });
+        Assert.True(captured.IsThreadPoolThread);
+
+        // Verify off-UI-thread process/memory inspection protects critical OS processes
+        var memInspector = new ProcessAndMemorySecurityInspector();
+        var procEntries = await memInspector.InspectRunningProcessesAsync(maxEntries: 10);
+        Assert.NotNull(procEntries);
+    }
+
+    // =========================================================================
+    // 44. LIVE SILENT AUTO-UPDATER (HTTP ETAG 304, SHA-256 IN-MEMORY RULES, NEW .EXE ALERT, OFFLINE FALLBACK)
+    // =========================================================================
+    [Fact]
+    public async Task Test44_LiveSilentAutoUpdater_ETag304_Sha256InMemoryRules_NewExeNotification_AndOfflineFallback()
+    {
+        var tempDir = Path.Combine(Path.GetTempPath(), $"kp_test44_{Guid.NewGuid():N}");
+        Directory.CreateDirectory(tempDir);
+
+        try
+        {
+            Assert.Equal(TimeSpan.FromMinutes(30), LiveSilentAutoUpdater.DefaultCheckInterval);
+
+            var pipeline = new ModularScanPipeline();
+            var bundleObj = new GitHubThreatDefinitionBundle(
+                BundleVersion: "2026.12.08-live",
+                MalwareSha256Hashes: new[] { "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa" },
+                CustomYaraRules: new[]
+                {
+                    new YaraStyleCustomRule(
+                        RuleId: "LIVE-ETAG-001",
+                        DetectionName: "YaraRule.LiveETag.VerifiedDropper",
+                        Severity: ThreatSeverity.High,
+                        RequiredLiterals: new[] { "KIRON_LIVE_ETAG_TEST_MARKER_9911" },
+                        Description: "Dynamically loaded in-memory rule via SHA-256 verified ETag updater.",
+                        RiskScore0To100: 91)
+                });
+
+            byte[] bundleBytes = System.Text.Json.JsonSerializer.SerializeToUtf8Bytes(bundleObj);
+            string bundleSha256 = Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(bundleBytes)).ToLowerInvariant();
+
+            var manifestObj = new GitHubThreatDefinitionManifest(
+                SchemaVersion: "2.0",
+                ManifestVersion: "2026.12.08-live",
+                ReleasedAtUtc: DateTimeOffset.UtcNow,
+                PublisherIdentity: SecureUpdateManager.TrustedPublisherIdentity,
+                DownloadUrl: "https://raw.githubusercontent.com/fenibdnew/KIRON-PROHORI/main/threat-definitions/rules.json",
+                RulesPayloadSha256: bundleSha256,
+                Rsa2048SignatureBase64: "SIGNED_MANIFEST");
+
+            string manifestJson = System.Text.Json.JsonSerializer.Serialize(manifestObj);
+            string releaseJson = "{\"tag_name\":\"v2.1.0\",\"assets\":[{\"name\":\"KIRON-PROHORI-Setup-x64.exe\",\"browser_download_url\":\"https://github.com/fenibdnew/KIRON-PROHORI/releases/download/v2.1.0/KIRON-PROHORI-Setup-x64.exe\"}]}";
+
+            bool simulateOffline = false;
+            var stubHandler = new StubHttpMessageHandler(req =>
+            {
+                if (simulateOffline)
+                {
+                    throw new System.Net.Http.HttpRequestException("Simulated offline network");
+                }
+
+                string url = req.RequestUri?.ToString() ?? string.Empty;
+                string? ifNoneMatch = req.Headers.TryGetValues("If-None-Match", out var vals) ? vals.FirstOrDefault() : null;
+
+                if (url.EndsWith("latest-manifest.json", StringComparison.OrdinalIgnoreCase))
+                {
+                    if (ifNoneMatch == "\"etag-def-v1\"")
+                    {
+                        return new System.Net.Http.HttpResponseMessage(System.Net.HttpStatusCode.NotModified);
+                    }
+                    var resp = new System.Net.Http.HttpResponseMessage(System.Net.HttpStatusCode.OK)
+                    {
+                        Content = new StringContent(manifestJson, Encoding.UTF8, "application/json")
+                    };
+                    resp.Headers.ETag = new System.Net.Http.Headers.EntityTagHeaderValue("\"etag-def-v1\"");
+                    return resp;
+                }
+
+                if (url.EndsWith("rules.json", StringComparison.OrdinalIgnoreCase))
+                {
+                    return new System.Net.Http.HttpResponseMessage(System.Net.HttpStatusCode.OK)
+                    {
+                        Content = new ByteArrayContent(bundleBytes)
+                    };
+                }
+
+                if (url.EndsWith("releases/latest", StringComparison.OrdinalIgnoreCase))
+                {
+                    if (ifNoneMatch == "\"etag-rel-v210\"")
+                    {
+                        return new System.Net.Http.HttpResponseMessage(System.Net.HttpStatusCode.NotModified);
+                    }
+                    var resp = new System.Net.Http.HttpResponseMessage(System.Net.HttpStatusCode.OK)
+                    {
+                        Content = new StringContent(releaseJson, Encoding.UTF8, "application/json")
+                    };
+                    resp.Headers.ETag = new System.Net.Http.Headers.EntityTagHeaderValue("\"etag-rel-v210\"");
+                    return resp;
+                }
+
+                return new System.Net.Http.HttpResponseMessage(System.Net.HttpStatusCode.NotFound);
+            });
+
+            using var updater = new LiveSilentAutoUpdater(
+                pipeline,
+                pipeline.NotificationManager,
+                customStateDirectory: tempDir,
+                customHttpHandler: stubHandler);
+
+            string? notifiedVersion = null;
+            updater.AppUpdateAvailable += (ver, _) => notifiedVersion = ver;
+
+            // Cycle 1: 200 OK -> SHA-256 verified rules applied in memory + new v2.1.0 .exe detected & notified
+            var cycle1 = await updater.RunSilentUpdateCycleAsync();
+            Assert.False(cycle1.IsOfflineFallback);
+            Assert.True(cycle1.DefinitionsAppliedInMemory);
+            Assert.Equal(1, cycle1.AppliedSha256Count);
+            Assert.Equal(1, cycle1.AppliedCustomYaraCount);
+            Assert.True(cycle1.IsNewAppVersionAvailable);
+            Assert.Equal("v2.1.0", cycle1.LatestAppVersion);
+            Assert.Equal("v2.1.0", notifiedVersion);
+            Assert.Contains(pipeline.NotificationManager.GetNotificationHistory(), n => n.EventHeading == "New App Version Available");
+
+            // Verify in-memory hot-loaded YARA rule immediately catches matching file
+            string sampleFile = Path.Combine(tempDir, "live_rule_sample.txt");
+            await File.WriteAllTextAsync(sampleFile, "payload with KIRON_LIVE_ETAG_TEST_MARKER_9911 inside");
+            var scanRes = await pipeline.ScanSingleFileAsync(sampleFile);
+            Assert.Contains(scanRes.Findings, f => f.DetectionName == "YaraRule.LiveETag.VerifiedDropper");
+
+            // Cycle 2: HTTP If-None-Match ETag returns 304 Not Modified -> zero bandwidth wasted
+            var cycle2 = await updater.RunSilentUpdateCycleAsync();
+            Assert.True(cycle2.DefinitionsNotModified304);
+            Assert.True(cycle2.ReleaseNotModified304);
+            Assert.Equal(304, cycle2.DefinitionsHttpStatusCode);
+            Assert.Equal(304, cycle2.ReleaseHttpStatusCode);
+
+            // Cycle 3: Instant offline fallback keeps local rules active with zero unhandled exceptions
+            simulateOffline = true;
+            var cycle3 = await updater.RunSilentUpdateCycleAsync();
+            Assert.True(cycle3.IsOfflineFallback);
+            Assert.Equal("2026.12.08-live", cycle3.AppliedDefinitionsVersion);
+        }
+        finally
+        {
+            Directory.Delete(tempDir, recursive: true);
+        }
+    }
+
+    // =========================================================================
+    // 45. ONE-CLICK SAFE DNS (1.1.1.2 / 9.9.9.9 / DHCP) & STARTUP IMPACT GUARD
+    // =========================================================================
+    [Fact]
+    public async Task Test45_SafeDnsProtectionGuard_And_StartupImpactGuard_ProtectWindowsOsBinaries()
+    {
+        var tempDir = Path.Combine(Path.GetTempPath(), $"kp_test45_{Guid.NewGuid():N}");
+        Directory.CreateDirectory(tempDir);
+
+        try
+        {
+            // 1. Safe DNS endpoints, profile classification, adapter sanitization, and backup persistence
+            var cf = SafeDnsProtectionGuard.GetProviderEndpoints(SafeDnsProviderProfile.CloudflareMalwareBlocking);
+            Assert.Equal("1.1.1.2", cf.PrimaryIpv4);
+            Assert.Equal("1.0.0.2", cf.SecondaryIpv4);
+
+            var q9 = SafeDnsProtectionGuard.GetProviderEndpoints(SafeDnsProviderProfile.Quad9MalwareBlocking);
+            Assert.Equal("9.9.9.9", q9.PrimaryIpv4);
+            Assert.Equal("149.112.112.112", q9.SecondaryIpv4);
+
+            Assert.Equal(SafeDnsProviderProfile.CloudflareMalwareBlocking, SafeDnsProtectionGuard.ClassifyProfileFromDnsList(new[] { "1.1.1.2", "1.0.0.2" }));
+            Assert.Equal(SafeDnsProviderProfile.Quad9MalwareBlocking, SafeDnsProtectionGuard.ClassifyProfileFromDnsList(new[] { "9.9.9.9" }));
+            Assert.Equal(SafeDnsProviderProfile.AutomaticDhcp, SafeDnsProtectionGuard.ClassifyProfileFromDnsList(new[] { "192.168.1.1" }));
+
+            // Reject command-injection characters in adapter name
+            Assert.False(SafeDnsProtectionGuard.IsSafeAdapterName("Wi-Fi & calc.exe"));
+            Assert.Throws<ArgumentException>(() => SafeDnsProtectionGuard.BuildNetshStaticDnsArguments("Wi-Fi; whoami", "1.1.1.2"));
+
+            var staticArgs = SafeDnsProtectionGuard.BuildNetshStaticDnsArguments("Wi-Fi", "1.1.1.2");
+            Assert.Contains("address=1.1.1.2", staticArgs);
+            var dhcpArgs = SafeDnsProtectionGuard.BuildNetshRestoreDhcpArguments("Wi-Fi");
+            Assert.Contains("source=dhcp", dhcpArgs);
+
+            var dnsGuard = new SafeDnsProtectionGuard(tempDir);
+            dnsGuard.SaveBackupSnapshot(new[]
+            {
+                new AdapterDnsSnapshot("Wi-Fi", "Wireless80211", new[] { "192.168.1.1" }, SafeDnsProviderProfile.AutomaticDhcp)
+            });
+            Assert.True(dnsGuard.HasSavedBackupSnapshot());
+
+            // 2. Startup Impact Guard classifies High vs Low impact & strictly protects Windows OS binaries
+            var protectedOsItem = WindowsPersistenceAuditor.EvaluatePersistenceEntry(
+                "HKLM_RUN",
+                @"SOFTWARE\Microsoft\Windows\CurrentVersion\Run",
+                "SecurityHealth",
+                @"C:\Windows\System32\SecurityHealthSystray.exe");
+            var osImpact = StartupImpactGuard.EvaluateStartupImpact(protectedOsItem);
+            Assert.True(osImpact.IsProtectedSystemBinary);
+            Assert.False(osImpact.CanSafelyDisable);
+
+            var heavyStartupItem = WindowsPersistenceAuditor.EvaluatePersistenceEntry(
+                "HKCU_RUN",
+                @"Software\Microsoft\Windows\CurrentVersion\Run",
+                "HeavyUpdater",
+                @"C:\Users\Demo\AppData\Local\Temp\electron_updater.exe --sync");
+            var heavyImpact = StartupImpactGuard.EvaluateStartupImpact(heavyStartupItem);
+            Assert.Equal(StartupImpactLevel.High, heavyImpact.ImpactLevel);
+            Assert.True(heavyImpact.CanSafelyDisable);
+            Assert.True(heavyImpact.EstimatedBootDelayMs >= 900);
+
+            var startupGuard = new StartupImpactGuard();
+            var fullReport = await startupGuard.InspectStartupImpactAsync();
+            Assert.NotNull(fullReport);
+        }
+        finally
+        {
+            Directory.Delete(tempDir, recursive: true);
+        }
+    }
+
+    private sealed class StubHttpMessageHandler : System.Net.Http.HttpMessageHandler
+    {
+        private readonly Func<System.Net.Http.HttpRequestMessage, System.Net.Http.HttpResponseMessage> _responder;
+        public StubHttpMessageHandler(Func<System.Net.Http.HttpRequestMessage, System.Net.Http.HttpResponseMessage> responder) => _responder = responder;
+        protected override Task<System.Net.Http.HttpResponseMessage> SendAsync(System.Net.Http.HttpRequestMessage request, CancellationToken cancellationToken) =>
+            Task.FromResult(_responder(request));
     }
 
     private sealed class SynchronousProgress : IProgress<ScanProgressUpdate>

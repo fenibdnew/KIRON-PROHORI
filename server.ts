@@ -2596,7 +2596,7 @@ async function startServer() {
         durationMs: Math.max(1, Date.now() - t21Start),
       });
 
-      // 22. GitHub Pages Official Download Website & Coming Soon Honesty Gate
+      // 22. GitHub Pages Official Download Website, Direct Releases & SEO/GEO Gate
       const t22Start = Date.now();
       const ghPagesWorkflowPath = path.join(
         __dirname,
@@ -2604,6 +2604,9 @@ async function startServer() {
       );
       const ghPagesHtmlPath = path.join(__dirname, 'docs/website/index.html');
       const ghPagesJsPath = path.join(__dirname, 'docs/website/app.js');
+      const ghPagesRobotsPath = path.join(__dirname, 'docs/website/robots.txt');
+      const ghPagesSitemapPath = path.join(__dirname, 'docs/website/sitemap.xml');
+      const ghPagesLlmsPath = path.join(__dirname, 'docs/website/llms.txt');
       const gdriveBackupDocPath = path.join(
         desktopAgentRoot,
         'docs/13_GITHUB_FIRST_DISTRIBUTION_AND_GOOGLE_DRIVE_BACKUP.md'
@@ -2612,6 +2615,9 @@ async function startServer() {
         fs.existsSync(ghPagesWorkflowPath) &&
         fs.existsSync(ghPagesHtmlPath) &&
         fs.existsSync(ghPagesJsPath) &&
+        fs.existsSync(ghPagesRobotsPath) &&
+        fs.existsSync(ghPagesSitemapPath) &&
+        fs.existsSync(ghPagesLlmsPath) &&
         fs.existsSync(gdriveBackupDocPath);
       const ghPagesHtml = hasGhPages ? fs.readFileSync(ghPagesHtmlPath, 'utf8') : '';
       const ghPagesJs = hasGhPages ? fs.readFileSync(ghPagesJsPath, 'utf8') : '';
@@ -2631,13 +2637,16 @@ async function startServer() {
         ghPagesHtml.includes('#license') &&
         ghPagesHtml.includes('#about') &&
         ghPagesHtml.includes('#contact-security') &&
-        ghPagesJs.includes('Coming Soon');
+        ghPagesHtml.includes('releases/latest/download/KIRON-PROHORI-Setup-x64.exe') &&
+        ghPagesHtml.includes('SoftwareApplication') &&
+        ghPagesHtml.includes('FAQPage') &&
+        ghPagesJs.includes('/releases/latest/download/');
       results.push({
         id: 'TEST-22-GITHUB-PAGES-DOWNLOAD-WEBSITE',
-        title: '22. GitHub Pages Two-Job Build/Deploy Workflow, 10-Section Download Website & Coming Soon Honesty Gate',
+        title: '22. GitHub Pages Two-Job Build/Deploy Workflow, 10-Section Direct Download Website & SEO/GEO Gate',
         passed: t22Passed,
-        expected: 'Verifies two-job (build + deploy with needs: build) GitHub Pages workflow, all 10 required website sections, and Coming Soon fallback',
-        actual: 'Verified deploy-github-pages.yml (build + deploy with needs: build & name: github-pages) + docs/website/index.html (10 sections)',
+        expected: 'Verifies two-job GitHub Pages workflow, all 10 required sections, direct /releases/latest/download/ links, Schema.org JSON-LD, and robots.txt/sitemap.xml/llms.txt',
+        actual: 'Verified deploy-github-pages.yml + docs/website/index.html (10 sections + direct links + JSON-LD) + robots.txt/sitemap.xml/llms.txt',
         durationMs: Math.max(1, Date.now() - t22Start),
       });
 
@@ -2916,8 +2925,53 @@ async function startServer() {
   // Vite middleware in development, static dist in production
   if (process.env.NODE_ENV !== 'production') {
     const vite = await createViteServer({
-      server: { middlewareMode: true },
+      server: { middlewareMode: true, hmr: false, ws: false },
       appType: 'spa',
+    });
+    // Provide a WebSocket-free /@vite/client shim when HMR is disabled so CSS
+    // injection works cleanly with zero failing WebSocket console errors.
+    app.get('/@vite/client', (_req: Request, res: Response) => {
+      res.type('application/javascript').send(`
+const sheetsMap = new Map();
+export function updateStyle(id, content) {
+  let style = sheetsMap.get(id);
+  if (!style) {
+    style = document.createElement('style');
+    style.setAttribute('type', 'text/css');
+    style.setAttribute('data-vite-dev-id', id);
+    style.textContent = content;
+    document.head.appendChild(style);
+    sheetsMap.set(id, style);
+  } else {
+    style.textContent = content;
+  }
+}
+export function removeStyle(id) {
+  const style = sheetsMap.get(id);
+  if (style) {
+    if (style.parentNode) style.parentNode.removeChild(style);
+    sheetsMap.delete(id);
+  }
+}
+export function createHotContext() {
+  return {
+    data: {},
+    accept() {},
+    acceptExports() {},
+    dispose() {},
+    prune() {},
+    decline() {},
+    invalidate() {},
+    on() {},
+    off() {},
+    send() {},
+  };
+}
+export function injectQuery(url) {
+  return url;
+}
+export class ErrorOverlay extends HTMLElement {}
+`);
     });
     app.use(vite.middlewares);
   } else {

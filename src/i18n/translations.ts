@@ -55,7 +55,7 @@ export interface UIStrings {
 export const TRANSLATIONS: Record<Language, UIStrings> = {
   en: {
     appName: 'KIRON PROHORI',
-    appSubtitle: 'Independent Cyber Threat Intelligence Platform',
+    appSubtitle: 'Free Windows Antivirus & Internet Security',
     independentNoticeShort:
       'Independent platform · Not affiliated with CISA, NIST, CVE, FIRST, Google, or any government entity.',
     independentNoticeFull:

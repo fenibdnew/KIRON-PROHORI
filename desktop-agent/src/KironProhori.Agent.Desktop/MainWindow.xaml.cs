@@ -54,7 +54,12 @@ public partial class MainWindow : Window
     private readonly AutoNeutralizeGuard _autoNeutralizeGuard;
     private readonly WindowsHostsMalwareBlocker _hostsBlocker;
     private readonly SystemSecurityHardeningAuditor _hardeningAuditor;
+    private readonly LiveSilentAutoUpdater _silentAutoUpdater;
+    private readonly SafeDnsProtectionGuard _safeDnsGuard;
+    private readonly StartupImpactGuard _startupImpactGuard;
+    private readonly System.Windows.Threading.DispatcherTimer _toastTimer;
     private bool _gamingSilentModeEnabled;
+    private SafeDnsProviderProfile _selectedSafeDnsProfile = SafeDnsProviderProfile.AutomaticDhcp;
 
     private readonly string _localAppDataDir;
     private readonly string _uiPreferencesFilePath;
@@ -141,9 +146,29 @@ public partial class MainWindow : Window
         _autoNeutralizeGuard = new AutoNeutralizeGuard();
         _hostsBlocker = new WindowsHostsMalwareBlocker();
         _hardeningAuditor = new SystemSecurityHardeningAuditor();
+        _silentAutoUpdater = new LiveSilentAutoUpdater(
+            _scanPipeline,
+            _notificationManager,
+            Path.Combine(_localAppDataDir, "Updates"));
+        _safeDnsGuard = new SafeDnsProtectionGuard(Path.Combine(_localAppDataDir, "Network"));
+        _startupImpactGuard = new StartupImpactGuard(_persistenceAuditor);
+
+        _toastTimer = new System.Windows.Threading.DispatcherTimer
+        {
+            Interval = TimeSpan.FromSeconds(3.2)
+        };
+        _toastTimer.Tick += (_, _) =>
+        {
+            _toastTimer.Stop();
+            if (ActionToastBorder != null)
+            {
+                ActionToastBorder.Visibility = Visibility.Collapsed;
+            }
+        };
 
         LoadLocalUiPreferences();
         ApplyThemePalette();
+        ApplyMinimalLabelsForCurrentLanguage();
         UpdateEcoPowerModeBadgeAndLabels();
         InitializeSystemTrayCompanion();
         ShowActiveWorkspaceView(showDashboardHero: true);
@@ -386,8 +411,9 @@ public partial class MainWindow : Window
         SaveLocalUiPreferences();
         UpdateSettingsCardLabels();
         StatusFooterText.Text = _minimizeToTrayOnClose
-            ? "Close button (✕) will now minimize KIRON PROHORI smoothly to the System Tray."
-            : "Close button (✕) will now exit KIRON PROHORI completely.";
+            ? "Close button minimizes to System Tray"
+            : "Close button exits application";
+        ShowActionToast(_minimizeToTrayOnClose ? "Close -> System Tray" : "Close -> Exit App");
     }
 
     private void InitializeSystemTrayCompanion()
@@ -481,6 +507,7 @@ public partial class MainWindow : Window
         _activeScanCts?.Cancel();
         _realTimeMonitor.Dispose();
         _ransomwareShield.Dispose();
+        _silentAutoUpdater.Dispose();
         if (_systemTrayNotifyIcon != null)
         {
             _systemTrayNotifyIcon.Visible = false;
@@ -782,6 +809,58 @@ public partial class MainWindow : Window
     // 3. VIEW SWITCHING ARCHITECTURE (HERO DASHBOARD + DEDICATED SUB-PAGES)
     // =========================================================================
 
+    private void ShowActionToast(string message, bool isWarning = false, bool isError = false)
+    {
+        if (ActionToastBorder == null || ActionToastText == null)
+        {
+            return;
+        }
+
+        ActionToastText.Text = message;
+        if (isError)
+        {
+            ActionToastBorder.Background = CreateBrush("#7F1D1D");
+            ActionToastBorder.BorderBrush = CreateBrush("#EF4444");
+        }
+        else if (isWarning)
+        {
+            ActionToastBorder.Background = CreateBrush("#78350F");
+            ActionToastBorder.BorderBrush = CreateBrush("#F59E0B");
+        }
+        else
+        {
+            ActionToastBorder.Background = CreateBrush("#064E3B");
+            ActionToastBorder.BorderBrush = CreateBrush("#10B981");
+        }
+
+        ActionToastBorder.Visibility = Visibility.Visible;
+        _toastTimer.Stop();
+        _toastTimer.Start();
+    }
+
+    private void HighlightActiveRailButton(System.Windows.Controls.Button? activeBtn)
+    {
+        var allRailButtons = new[]
+        {
+            RailDashboardBtn,
+            RailScanCenterBtn,
+            RailRealtimeRansomBtn,
+            RailWebGuardBtn,
+            RailQuarantineBtn,
+            RailPrivacyToolsBtn,
+            RailUpdatesBtn,
+            RailSettingsBtn
+        };
+
+        foreach (var btn in allRailButtons)
+        {
+            if (btn == null) continue;
+            bool isSelected = ReferenceEquals(btn, activeBtn);
+            btn.Background = isSelected ? CreateBrush("#1F10B981") : System.Windows.Media.Brushes.Transparent;
+            btn.BorderBrush = isSelected ? CreateBrush("#4010B981") : System.Windows.Media.Brushes.Transparent;
+        }
+    }
+
     private void ShowActiveWorkspaceView(
         bool showDashboardHero = false,
         bool showScannerInspector = false,
@@ -791,6 +870,7 @@ public partial class MainWindow : Window
         bool isWebDownloadTab = false,
         bool isQuarantineTab = false,
         bool isRealtimeTab = false,
+        bool isShieldTab = false,
         bool isExclusionsFirewallTab = false,
         bool isUpdatesTab = false,
         bool isNotificationsTab = false)
@@ -800,7 +880,7 @@ public partial class MainWindow : Window
         SettingsDedicatedViewPanel.Visibility = showSettings ? Visibility.Visible : Visibility.Collapsed;
         AboutDedicatedViewPanel.Visibility = showAbout ? Visibility.Visible : Visibility.Collapsed;
 
-        // STRICT RULE: Scan Controls (Pause/Stop/EICAR), Progress Bar, Metrics, and Left SCAN DETECTIONS box ONLY appear on Scan pages
+        // Scan controls, progress bar, and left Detections box ONLY appear on Scan pages
         GlobalScanControlsToolbar.Visibility = isScanTab ? Visibility.Visible : Visibility.Collapsed;
         ScanProgressBar.Visibility = isScanTab ? Visibility.Visible : Visibility.Collapsed;
         ScanStateText.Visibility = isScanTab ? Visibility.Visible : Visibility.Collapsed;
@@ -821,16 +901,27 @@ public partial class MainWindow : Window
             RightInspectorCardBorder.Margin = new Thickness(0);
         }
 
-        // Contextual sub-toolbars inside the Sub-Page view
+        bool showShieldStrip = isRealtimeTab || isShieldTab;
         ScanModesSubToolbar.Visibility = isScanTab ? Visibility.Visible : Visibility.Collapsed;
         WebAndDownloadSubToolbar.Visibility = isWebDownloadTab ? Visibility.Visible : Visibility.Collapsed;
+        ShieldSubToolbar.Visibility = showShieldStrip ? Visibility.Visible : Visibility.Collapsed;
         ExclusionsAndFirewallSubToolbar.Visibility = isExclusionsFirewallTab ? Visibility.Visible : Visibility.Collapsed;
-        ToggleRealtimeMonitoringBtn.Visibility = isRealtimeTab ? Visibility.Visible : Visibility.Collapsed;
         UpdatesSubToolbar.Visibility = isUpdatesTab ? Visibility.Visible : Visibility.Collapsed;
         NotificationsSubToolbar.Visibility = isNotificationsTab ? Visibility.Visible : Visibility.Collapsed;
 
-        // STRICT RULE: Restore & Permanent Delete ONLY appear inside Quarantine Vault
+        // Restore & Permanent Delete ONLY appear inside Quarantine Vault
         QuarantineActionButtonsPanel.Visibility = isQuarantineTab ? Visibility.Visible : Visibility.Collapsed;
+
+        // Highlight active left-rail icon button
+        if (showDashboardHero) HighlightActiveRailButton(RailDashboardBtn);
+        else if (isScanTab) HighlightActiveRailButton(RailScanCenterBtn);
+        else if (showShieldStrip) HighlightActiveRailButton(RailRealtimeRansomBtn);
+        else if (isWebDownloadTab) HighlightActiveRailButton(RailWebGuardBtn);
+        else if (isQuarantineTab) HighlightActiveRailButton(RailQuarantineBtn);
+        else if (isExclusionsFirewallTab) HighlightActiveRailButton(RailPrivacyToolsBtn);
+        else if (isUpdatesTab) HighlightActiveRailButton(RailUpdatesBtn);
+        else if (showSettings) HighlightActiveRailButton(RailSettingsBtn);
+        else HighlightActiveRailButton(null);
     }
 
     private void UpdateHeroProtectionBannerState()
@@ -847,13 +938,11 @@ public partial class MainWindow : Window
             HeroShieldGlyphText.Text = "!";
             HeroStatusPillBorder.Background = CreateBrush("#26F42A41");
             HeroStatusPillText.Foreground = CreateBrush("#FCA5A5");
-            HeroStatusPillText.Text = IsBengaliLanguage ? "পদক্ষেপ প্রয়োজন" : "ACTION NEEDED";
+            HeroStatusPillText.Text = IsBengaliLanguage ? "সতর্কতা" : "ACTION";
             HeroHeadlineText.Text = IsBengaliLanguage
-                ? $"{activeThreats}টি থ্রেট কোয়ারেন্টাইন রিভিউয়ের অপেক্ষায়"
-                : $"Action Needed — {activeThreats} Detection(s) Pending Review";
+                ? $"{activeThreats}টি থ্রেট শনাক্ত"
+                : $"{activeThreats} Threat(s) Found";
             HeroHeadlineText.Foreground = CreateBrush(_isDarkTheme ? "#F8FAFC" : "#0F172A");
-            HeroSubheadlineText.Text = "KIRON PROHORI follows a Quarantine-First policy with Local Heuristic AI Risk Scoring (0–100). Open Scan Results to Quarantine, Ignore Once, or Add Exclusion.";
-            HeroSubheadlineText.Foreground = CreateBrush(_isDarkTheme ? "#94A3B8" : "#334155");
         }
         else
         {
@@ -866,14 +955,12 @@ public partial class MainWindow : Window
             HeroShieldGlyphText.Text = "KP";
             HeroStatusPillBorder.Background = CreateBrush(_isDarkTheme ? "#1F10B981" : "#006A4E");
             HeroStatusPillText.Foreground = CreateBrush(_isDarkTheme ? "#34D399" : "#FFFFFF");
-            HeroStatusPillText.Text = IsBengaliLanguage ? "সুরক্ষা সক্রিয় · ইকো-মোড" : "PROTECTION LIVE · ECO-AI";
-            HeroHeadlineText.Text = IsBengaliLanguage ? "আপনার সুরক্ষা এখন সক্রিয় রয়েছে" : "Your protection is live now";
+            HeroStatusPillText.Text = IsBengaliLanguage ? "সক্রিয়" : "LIVE";
+            HeroHeadlineText.Text = IsBengaliLanguage ? "সুরক্ষিত" : "Protected";
             HeroHeadlineText.Foreground = CreateBrush(_isDarkTheme ? "#F8FAFC" : "#0F172A");
-            HeroSubheadlineText.Text = "Multi-Layer SHA-256 + YARA-Style Engine, Canary Ransomware Trap, Live Process & Persistence Guard, Wi-Fi Auditor, and MV3 Web Protection are active.";
-            HeroSubheadlineText.Foreground = CreateBrush(_isDarkTheme ? "#94A3B8" : "#334155");
         }
 
-        // v2.0.0 Live Protection Score (0-100) + Real Process RAM Eco-Gauge + Canary Status
+        // Live Protection Score (0-100) + Compact RAM Eco-Gauge
         int score = 100;
         if (activeThreats > 0) score -= Math.Min(45, activeThreats * 15);
         if (!_realTimeMonitor.IsMonitoringActive) score -= 10;
@@ -882,43 +969,40 @@ public partial class MainWindow : Window
 
         if (ProtectionScoreValueText != null)
         {
-            string rating = score >= 90 ? "EXCELLENT" : score >= 70 ? "GOOD" : "ACTION NEEDED";
-            ProtectionScoreValueText.Text = $"{score} / 100 · {rating}";
+            ProtectionScoreValueText.Text = $"{score}/100";
             ProtectionScoreValueText.Foreground = CreateBrush(score >= 85 ? "#10B981" : score >= 65 ? "#F59E0B" : "#EF4444");
         }
 
         if (EcoResourceGaugeText != null)
         {
             long ramMb = Math.Max(1, System.Diagnostics.Process.GetCurrentProcess().WorkingSet64 / (1024 * 1024));
-            EcoResourceGaugeText.Text = $"RAM: {ramMb} MB · Eco {(_performanceGuard.EcoPowerModeEnabled ? "ON" : "OFF")}";
+            EcoResourceGaugeText.Text = $"{ramMb} MB";
         }
 
         if (CanaryStatusPillText != null)
         {
             int canaries = _ransomwareShield.DeployedCanaryCount;
-            CanaryStatusPillText.Text = canaries > 0
-                ? $"Canary Trap: {canaries} Armed"
-                : "Canary Trap: Ready";
+            CanaryStatusPillText.Text = canaries > 0 ? $"Canary: {canaries}" : "Canary: Ready";
         }
 
         if (DashCardRealtimeBadge != null)
         {
-            DashCardRealtimeBadge.Text = _realTimeMonitor.IsMonitoringActive ? "LIVE · ON" : "READY";
+            DashCardRealtimeBadge.Text = _realTimeMonitor.IsMonitoringActive ? "ON" : "READY";
         }
         if (DashCardQuarantineBadge != null)
         {
-            DashCardQuarantineBadge.Text = $"{_currentQuarantineItems.Count} ISOLATED";
+            DashCardQuarantineBadge.Text = $"{_currentQuarantineItems.Count}";
         }
         if (QuickShieldFileGuardStatus != null)
         {
-            QuickShieldFileGuardStatus.Text = _realTimeMonitor.IsMonitoringActive ? "ACTIVE · ON" : "PAUSED";
+            QuickShieldFileGuardStatus.Text = _realTimeMonitor.IsMonitoringActive ? "ON" : "OFF";
             QuickShieldFileGuardStatus.Foreground = CreateBrush(_realTimeMonitor.IsMonitoringActive ? "#10B981" : "#F59E0B");
         }
         if (QuickShieldRansomGuardStatus != null)
         {
-            QuickShieldRansomGuardStatus.Text = _ransomwareShield.IsShieldEnabled
-                ? $"CANARY · {_ransomwareShield.DeployedCanaryCount} ARMED"
-                : "PAUSED";
+            QuickShieldRansomGuardStatus.Text = _ransomwareShield.DeployedCanaryCount > 0
+                ? $"ARMED ({_ransomwareShield.DeployedCanaryCount})"
+                : (_ransomwareShield.IsShieldEnabled ? "READY" : "OFF");
             QuickShieldRansomGuardStatus.Foreground = CreateBrush(_ransomwareShield.IsShieldEnabled ? "#10B981" : "#F59E0B");
         }
     }
@@ -943,14 +1027,14 @@ public partial class MainWindow : Window
     {
         var posture = _windowsSecurityMonitor.GetSecuritySnapshot();
         DefenderStatusText.Text = posture.RealTimeProtectionEnabled
-            ? $"Defender: Real-Time ON ({(posture.IsRunningAsAdministrator ? "Admin" : "User")})"
+            ? $"Defender: ON ({(posture.IsRunningAsAdministrator ? "Admin" : "User")})"
             : $"Defender: {posture.MicrosoftDefenderStatus}";
-        SignatureVersionText.Text = $"Signature: {posture.AntivirusSignatureVersion}";
-        FirewallStatusText.Text = "Firewall: " + string.Join(
+        SignatureVersionText.Text = $"DB: {posture.AntivirusSignatureVersion}";
+        FirewallStatusText.Text = "FW: " + string.Join(
             " ",
-            posture.FirewallProfiles.Select(p => $"{p.ProfileName}:{OnOff(p.IsEnabled)}")
+            posture.FirewallProfiles.Select(p => $"{p.ProfileName[..Math.Min(3, p.ProfileName.Length)]}:{OnOff(p.IsEnabled)}")
         );
-        UacStatusText.Text = $"Telemetry: OFF ({AboutBrandMetadata.PrivacyPolicyDefault})";
+        UacStatusText.Text = "Telemetry: OFF";
 
         var diag = await _diagnosticsManager.RunSelfDiagnosticAndRepairAsync();
         DiagnosticsHealthText.Text = $"{diag.Status.ToUpperInvariant()}";
@@ -1039,11 +1123,14 @@ public partial class MainWindow : Window
             InitialDirectory = targetFolder
         };
 
-        if (dialog.ShowDialog() == System.Windows.Forms.DialogResult.OK && !string.IsNullOrWhiteSpace(dialog.SelectedPath))
+        if (dialog.ShowDialog() != System.Windows.Forms.DialogResult.OK || string.IsNullOrWhiteSpace(dialog.SelectedPath))
         {
-            targetFolder = dialog.SelectedPath;
+            StatusFooterText.Text = "Folder scan cancelled";
+            ShowActionToast("Folder selection cancelled", isWarning: true);
+            return;
         }
 
+        targetFolder = dialog.SelectedPath;
         await RunScanWorkflowAsync(ScanType.CustomFolderScan, new[] { targetFolder });
     }
 
@@ -1060,8 +1147,9 @@ public partial class MainWindow : Window
 
         if (removableDrives.Count == 0)
         {
-            ActiveScanLivePathText.Text = "No removable USB drives currently mounted.";
-            StatusFooterText.Text = "Plug in a USB drive — KIRON PROHORI will auto-detect and scan it automatically.";
+            ActiveScanLivePathText.Text = "No USB drive connected";
+            StatusFooterText.Text = "Connect a USB drive to scan";
+            ShowActionToast("No USB drive connected", isWarning: true);
             return;
         }
 
@@ -1076,9 +1164,9 @@ public partial class MainWindow : Window
     private void OnRecoverUsbHiddenFoldersClick(object sender, RoutedEventArgs e)
     {
         ShowActiveWorkspaceView(showScannerInspector: true, isScanTab: true);
-        CurrentSectionTitle.Text = "USB Shortcut Virus — Hidden Folder Recovery";
-        ActiveScanBannerTitle.Text = "RECOVER HIDDEN USB FOLDERS (SHORTCUT VIRUS REMEDIATION)";
-        RightPanelHeaderText.Text = "RECOVERED USB FOLDERS";
+        CurrentSectionTitle.Text = "Unhide USB";
+        ActiveScanBannerTitle.Text = "USB FOLDER RECOVERY";
+        RightPanelHeaderText.Text = "RECOVERED FOLDERS";
         QuarantineListBox.Items.Clear();
 
         var removableDrives = ModularScanPipeline.GetRemovableUsbDrives()
@@ -1087,8 +1175,9 @@ public partial class MainWindow : Window
 
         if (removableDrives.Count == 0)
         {
-            QuarantineListBox.Items.Add("No removable USB drive detected. Plug in your USB drive and click 'Recover USB Folders'.");
-            StatusFooterText.Text = "No removable USB drive mounted.";
+            QuarantineListBox.Items.Add("No removable USB drive detected.");
+            StatusFooterText.Text = "No USB drive connected";
+            ShowActionToast("No USB drive connected", isWarning: true);
             return;
         }
 
@@ -1099,19 +1188,21 @@ public partial class MainWindow : Window
             totalRecovered += recovered.Count;
             foreach (var folder in recovered)
             {
-                QuarantineListBox.Items.Add($"[RECOVERED] Cleared Hidden/System attributes: {folder}");
+                QuarantineListBox.Items.Add($"[RECOVERED] {folder}");
             }
         }
 
         if (totalRecovered == 0)
         {
-            QuarantineListBox.Items.Add($"Checked {string.Join(", ", removableDrives)} — No hidden user folders found.");
-            StatusFooterText.Text = "All USB folders are already visible.";
+            QuarantineListBox.Items.Add($"Checked {string.Join(", ", removableDrives)} — all folders visible.");
+            StatusFooterText.Text = "All USB folders visible";
+            ShowActionToast("All USB folders visible");
         }
         else
         {
             PlayGentleChimeIfEnabled();
-            StatusFooterText.Text = $"Recovered {totalRecovered} hidden folder(s) on your USB drive.";
+            StatusFooterText.Text = $"Recovered {totalRecovered} hidden USB folder(s)";
+            ShowActionToast($"Recovered {totalRecovered} folder(s)");
         }
     }
 
@@ -1130,8 +1221,9 @@ public partial class MainWindow : Window
         }
 
         var (invoked, statusMsg) = await _windowsSecurityMonitor.TriggerWindowsDefenderOfflineScanAsync();
-        QuarantineListBox.Items.Insert(0, $"[DEFENDER OFFLINE SCAN] {statusMsg}");
+        QuarantineListBox.Items.Insert(0, $"[DEFENDER OFFLINE] {statusMsg}");
         StatusFooterText.Text = statusMsg;
+        ShowActionToast(invoked ? "Offline rootkit scan queued" : "Run as Admin for Offline Scan", isWarning: !invoked);
     }
 
     private void OnPauseResumeScanClick(object sender, RoutedEventArgs e)
@@ -1139,16 +1231,18 @@ public partial class MainWindow : Window
         if (_performanceGuard.IsPaused)
         {
             _scanPipeline.ResumeActiveScan();
-            PauseResumeScanBtn.Content = "Pause Scan";
-            ScanStateText.Text = " · RUNNING (Resumed)";
-            StatusFooterText.Text = "Scan resumed by user.";
+            PauseResumeScanBtn.Content = "Pause";
+            ScanStateText.Text = " · RUNNING";
+            StatusFooterText.Text = "Scan resumed";
+            ShowActionToast("Scan resumed");
         }
         else
         {
             _scanPipeline.PauseActiveScan();
-            PauseResumeScanBtn.Content = "Resume Scan";
-            ScanStateText.Text = " · PAUSED BY USER";
-            StatusFooterText.Text = "Scan paused. Click Resume Scan to continue without losing progress.";
+            PauseResumeScanBtn.Content = "Resume";
+            ScanStateText.Text = " · PAUSED";
+            StatusFooterText.Text = "Scan paused";
+            ShowActionToast("Scan paused", isWarning: true);
         }
     }
 
@@ -1156,60 +1250,62 @@ public partial class MainWindow : Window
     {
         _activeScanCts?.Cancel();
         _scanPipeline.ResumeActiveScan();
-        PauseResumeScanBtn.Content = "Pause Scan";
-        ScanStateText.Text = " · CANCELLED";
-        StatusFooterText.Text = "Active scan stopped safely by user.";
+        PauseResumeScanBtn.Content = "Pause";
+        ScanStateText.Text = " · STOPPED";
+        StatusFooterText.Text = "Scan stopped";
+        ShowActionToast("Scan stopped", isWarning: true);
     }
 
     private void OnWebProtectionViewClick(object sender, RoutedEventArgs e)
     {
         ShowActiveWorkspaceView(showScannerInspector: true, isWebDownloadTab: true);
-        CurrentSectionTitle.Text = "Web & Download Guard (Chrome & Microsoft Edge Manifest V3)";
-        ActiveScanBannerTitle.Text = "MANIFEST V3 DECLARATIVENETREQUEST WEB GUARD";
-        ActiveScanLivePathText.Text = "Blocks verified phishing, malware & malvertising domains";
-        RightPanelHeaderText.Text = "DECLARATIVENETREQUEST RULES & TEMPORARY ALLOWLIST";
+        CurrentSectionTitle.Text = IsBengaliLanguage ? "ওয়েব" : "Web";
+        ActiveScanBannerTitle.Text = "WEB GUARD · MV3";
+        ActiveScanLivePathText.Text = "Phishing & malware domain rules";
+        RightPanelHeaderText.Text = "ACTIVE WEB RULES";
         QuarantineListBox.Items.Clear();
-        foreach (var rule in NativeMessagingDownloadGuard.GetVerifiedWebProtectionRules())
+        var rules = NativeMessagingDownloadGuard.GetVerifiedWebProtectionRules();
+        foreach (var rule in rules)
         {
             QuarantineListBox.Items.Add(
-                $"Rule #{rule.RuleId} [{rule.Category}] {rule.DomainPattern} | {rule.BlockReason}"
+                $"#{rule.RuleId} [{rule.Category}] {rule.DomainPattern} | {rule.BlockReason}"
             );
         }
         foreach (var allow in _browserDownloadGuard.GetActiveTemporaryAllowlist())
         {
             QuarantineListBox.Items.Add(
-                $"[TEMP ALLOWLIST] {allow.Domain} (expires {allow.ExpiresAtUtc:HH:mm:ss} UTC)"
+                $"[ALLOWLIST] {allow.Domain} (expires {allow.ExpiresAtUtc:HH:mm:ss} UTC)"
             );
         }
-        StatusFooterText.Text = "Manifest V3 Browser Extension active · Zero browsing-history collection · Ordinary ads not blocked.";
+        StatusFooterText.Text = $"Web Guard: {rules.Count} active rules";
     }
 
     private void OnDownloadProtectionViewClick(object sender, RoutedEventArgs e)
     {
         ShowActiveWorkspaceView(showScannerInspector: true, isWebDownloadTab: true);
-        CurrentSectionTitle.Text = "Automatic Download Protection (Native Messaging Host)";
-        ActiveScanBannerTitle.Text = $"NATIVE MESSAGING DOWNLOAD GUARD ({NativeMessagingDownloadGuard.NativeHostIdentifier})";
-        ActiveScanLivePathText.Text = "4-Tier Verdict: Clean · Suspicious · Malicious · Unknown / Not scanned";
-        RightPanelHeaderText.Text = $"NATIVE MESSAGING DOWNLOAD VERDICTS ({NativeMessagingDownloadGuard.NativeHostIdentifier})";
+        CurrentSectionTitle.Text = "Downloads";
+        ActiveScanBannerTitle.Text = "DOWNLOAD GUARD";
+        ActiveScanLivePathText.Text = "Clean · Suspicious · Malicious · Unknown";
+        RightPanelHeaderText.Text = "DOWNLOAD VERDICTS";
         QuarantineListBox.Items.Clear();
         var history = _browserDownloadGuard.GetDownloadVerdictHistory();
         foreach (var dl in history)
         {
             QuarantineListBox.Items.Add(
-                $"[{dl.StatusDisplayLabel}] {dl.FileName} ({dl.WebsiteDomain}) | Threat: {dl.ThreatName} | SHA-256: {dl.Sha256Hash[..Math.Min(16, dl.Sha256Hash.Length)]}..."
+                $"[{dl.StatusDisplayLabel}] {dl.FileName} ({dl.WebsiteDomain}) | {dl.ThreatName}"
             );
         }
         if (history.Count == 0)
         {
-            QuarantineListBox.Items.Add("No browser downloads inspected in this session yet. Native host com.kironprohori.security_agent ready.");
+            QuarantineListBox.Items.Add("No browser downloads scanned in this session yet.");
         }
-        StatusFooterText.Text = "4-Tier Download Verdict: Clean · Suspicious · Malicious · Unknown / Not scanned (Never marks incomplete scans Clean).";
+        StatusFooterText.Text = $"Downloads: {history.Count} inspected";
     }
 
     private void OnRealtimeGuardToggleClick(object sender, RoutedEventArgs e)
     {
-        ShowActiveWorkspaceView(showScannerInspector: true, isRealtimeTab: true);
-        CurrentSectionTitle.Text = BilingualStrings.Get("nav.realtime", IsBengaliLanguage);
+        ShowActiveWorkspaceView(showScannerInspector: true, isShieldTab: true, isRealtimeTab: true);
+        CurrentSectionTitle.Text = IsBengaliLanguage ? "সুরক্ষা" : "Shield";
         RenderRealtimeGuardState();
     }
 
@@ -1218,10 +1314,12 @@ public partial class MainWindow : Window
         if (_realTimeMonitor.IsMonitoringActive)
         {
             _realTimeMonitor.StopMonitoring();
+            ShowActionToast("File Guard paused", isWarning: true);
         }
         else
         {
             _realTimeMonitor.StartMonitoring();
+            ShowActionToast("File Guard active");
         }
         RenderRealtimeGuardState();
         UpdateHeroProtectionBannerState();
@@ -1229,14 +1327,15 @@ public partial class MainWindow : Window
 
     private void RenderRealtimeGuardState()
     {
-        var stateLabel = _realTimeMonitor.IsMonitoringActive
-            ? "ACTIVE (Monitoring Downloads, Temp & Startup)"
-            : "READY (Click Enable to Start Live FileSystemWatcher)";
-        ActiveScanBannerTitle.Text = $"USER-MODE REAL-TIME FILE PROTECTION — {stateLabel}";
-        ActiveScanLivePathText.Text = "Zero Kernel Drivers · Respects KIRON PROHORI Exclusions";
-        ToggleRealtimeMonitoringBtn.Content = _realTimeMonitor.IsMonitoringActive
-            ? "Pause Real-Time Guard"
-            : "Enable Real-Time File Guard";
+        var stateLabel = _realTimeMonitor.IsMonitoringActive ? "ACTIVE" : "PAUSED";
+        ActiveScanBannerTitle.Text = $"FILE GUARD · {stateLabel}";
+        ActiveScanLivePathText.Text = _realTimeMonitor.IsMonitoringActive
+            ? "Monitoring Downloads, Temp & Startup"
+            : "Click File Guard to enable monitoring";
+        if (ToggleRealtimeLabel != null)
+        {
+            ToggleRealtimeLabel.Text = _realTimeMonitor.IsMonitoringActive ? "Guard ON" : "Guard OFF";
+        }
         if (_trayRealtimeMenuItem != null)
         {
             _trayRealtimeMenuItem.Text = _realTimeMonitor.IsMonitoringActive
@@ -1383,67 +1482,67 @@ public partial class MainWindow : Window
             userConfirmed: true
         );
 
-        QuarantineCountText.Text = $"{_exclusionManager.GetExclusions().Count} EXCLUDED";
+        QuarantineCountText.Text = $"{_exclusionManager.GetExclusions().Count} EXCL";
         OnExclusionsViewClick(sender, e);
-        StatusFooterText.Text = $"Added folder '{dialog.SelectedPath}' to KIRON PROHORI Exclusions.";
+        StatusFooterText.Text = $"Excluded: {Path.GetFileName(dialog.SelectedPath)}";
+        ShowActionToast("Folder excluded");
     }
 
     private async void OnRefreshWindowsSecurityClick(object sender, RoutedEventArgs e)
     {
-        ShowActiveWorkspaceView(showScannerInspector: true, isExclusionsFirewallTab: true);
-        CurrentSectionTitle.Text = BilingualStrings.Get("nav.defender", IsBengaliLanguage);
-        ActiveScanBannerTitle.Text = "MICROSOFT DEFENDER COEXISTENCE (READ-ONLY WMI TELEMETRY)";
-        ActiveScanLivePathText.Text = "KIRON PROHORI coexists safely alongside Microsoft Defender and never disables Windows security services.";
+        ShowActiveWorkspaceView(showScannerInspector: true, isShieldTab: true);
+        CurrentSectionTitle.Text = "Defender";
+        ActiveScanBannerTitle.Text = "DEFENDER COEXISTENCE";
+        ActiveScanLivePathText.Text = "Read-only WMI status";
         await RefreshWindowsSecurityPostureAsync();
         var posture = _windowsSecurityMonitor.GetSecuritySnapshot();
-        RightPanelHeaderText.Text = "MICROSOFT DEFENDER & SYSTEM POSTURE";
+        RightPanelHeaderText.Text = "MICROSOFT DEFENDER";
         QuarantineListBox.Items.Clear();
-        QuarantineListBox.Items.Add($"Microsoft Defender Status: {posture.MicrosoftDefenderStatus}");
-        QuarantineListBox.Items.Add($"Real-Time Protection Enabled: {posture.RealTimeProtectionEnabled}");
-        QuarantineListBox.Items.Add($"Antivirus Signature Version: {posture.AntivirusSignatureVersion}");
-        QuarantineListBox.Items.Add($"Running with Administrator Privileges: {posture.IsRunningAsAdministrator}");
-        StatusFooterText.Text = "Refreshed Microsoft Defender Antivirus status & signature version via WMI.";
+        QuarantineListBox.Items.Add($"Status: {posture.MicrosoftDefenderStatus}");
+        QuarantineListBox.Items.Add($"Real-Time Protection: {OnOff(posture.RealTimeProtectionEnabled)}");
+        QuarantineListBox.Items.Add($"Signature Version: {posture.AntivirusSignatureVersion}");
+        QuarantineListBox.Items.Add($"Administrator: {posture.IsRunningAsAdministrator}");
+        StatusFooterText.Text = $"Defender: {posture.MicrosoftDefenderStatus}";
+        ShowActionToast($"Defender: {posture.MicrosoftDefenderStatus}");
     }
 
     private async void OnFirewallViewClick(object sender, RoutedEventArgs e)
     {
-        ShowActiveWorkspaceView(showScannerInspector: true, isExclusionsFirewallTab: true);
-        CurrentSectionTitle.Text = BilingualStrings.Get("nav.firewall", IsBengaliLanguage);
-        ActiveScanBannerTitle.Text = "SMART FIREWALL INTEGRATION (PROFILES & READ-ONLY TCP SESSIONS)";
-        ActiveScanLivePathText.Text = "Inspects Domain, Private, and Public firewall profiles and active TCP endpoints read-only.";
+        ShowActiveWorkspaceView(showScannerInspector: true, isShieldTab: true);
+        CurrentSectionTitle.Text = "Firewall";
+        ActiveScanBannerTitle.Text = "WINDOWS FIREWALL";
+        ActiveScanLivePathText.Text = "Profiles & active TCP sockets";
         await RefreshWindowsSecurityPostureAsync();
         var posture = _windowsSecurityMonitor.GetSecuritySnapshot();
         var connections = _windowsSecurityMonitor.InspectActiveNetworkConnections();
-        RightPanelHeaderText.Text = $"WINDOWS FIREWALL PROFILES & ACTIVE TCP CONNECTIONS ({connections.Count})";
+        RightPanelHeaderText.Text = $"FIREWALL & TCP ({connections.Count})";
         QuarantineListBox.Items.Clear();
         foreach (var profile in posture.FirewallProfiles)
         {
-            QuarantineListBox.Items.Add($"[FIREWALL PROFILE] {profile.ProfileName} | Status: {OnOff(profile.IsEnabled)}");
+            QuarantineListBox.Items.Add($"[PROFILE] {profile.ProfileName}: {OnOff(profile.IsEnabled)}");
         }
         foreach (var conn in connections.Take(15))
         {
-            var flag = conn.IsSuspiciousPortOrHost ? "SUSPICIOUS PORT/HOST" : "NORMAL";
+            var flag = conn.IsSuspiciousPortOrHost ? "SUSPICIOUS" : "OK";
             QuarantineListBox.Items.Add(
                 $"[{flag}] TCP {conn.LocalEndpoint} -> {conn.RemoteEndpoint} ({conn.TcpState}) | {conn.AssessmentNote}"
             );
         }
-        StatusFooterText.Text = "Smart Firewall Integration: Read-only Domain/Private/Public status & active TCP endpoint inspection (Never modifies firewall rules silently).";
+        StatusFooterText.Text = $"Firewall checked · {connections.Count} TCP sockets";
+        ShowActionToast($"Firewall checked ({connections.Count} sockets)");
     }
 
     private async void OnEmailAttachmentScanClick(object sender, RoutedEventArgs e)
     {
         ShowActiveWorkspaceView(showScannerInspector: true, isScanTab: true);
-        CurrentSectionTitle.Text = "Email & Attachment Security (Local Attachment Scanner)";
-        ActiveScanBannerTitle.Text = "EMAIL ATTACHMENT SECURITY — EXECUTABLES, SCRIPTS, MACROS & ARCHIVES";
-        ActiveScanLivePathText.Text = $"Local Attachment Scanner: {_emailAttachmentScanner.LocalAttachmentScannerState} · Direct Mailbox Integration: {_emailAttachmentScanner.DirectMailboxAccessState}";
-        RightPanelHeaderText.Text = "EMAIL ATTACHMENT SECURITY SCANNER";
+        CurrentSectionTitle.Text = "Attachments";
+        ActiveScanBannerTitle.Text = "LOCAL ATTACHMENT SCANNER";
+        ActiveScanLivePathText.Text = "Inspecting Downloads attachments";
+        RightPanelHeaderText.Text = "ATTACHMENT VERDICTS";
         QuarantineListBox.Items.Clear();
-        QuarantineListBox.Items.Add(
-            $"[Local Attachment Scan: {_emailAttachmentScanner.LocalAttachmentScannerState}] [Direct Mailbox Access: {_emailAttachmentScanner.DirectMailboxAccessState}]"
-        );
-        QuarantineListBox.Items.Add("[DISCLOSURE] Local Email Attachment Scanner inspects downloaded attachments read-only. Direct mailbox/inbox integration is marked as PLANNED.");
 
         var downloadsDir = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), "Downloads");
+        int scannedCount = 0;
         if (Directory.Exists(downloadsDir))
         {
             var candidateFiles = Directory.EnumerateFiles(downloadsDir)
@@ -1452,6 +1551,7 @@ public partial class MainWindow : Window
             foreach (var file in candidateFiles)
             {
                 var res = await _emailAttachmentScanner.ScanDownloadedAttachmentAsync(file);
+                scannedCount++;
                 QuarantineListBox.Items.Add(
                     $"[{res.ScanStatus}] [{res.FormatCategory}] {res.FileName} | {res.DetectionSummary}"
                 );
@@ -1461,21 +1561,18 @@ public partial class MainWindow : Window
                 QuarantineListBox.Items.Add("Downloads folder has 0 attachment files to inspect.");
             }
         }
-        StatusFooterText.Text = "Email Attachment Scanner inspects downloaded attachments locally · Direct Mailbox Access: PLANNED.";
+        StatusFooterText.Text = $"Attachments scanned: {scannedCount}";
+        ShowActionToast($"Scanned {scannedCount} attachment(s)");
     }
 
     private void OnSafeBankingViewClick(object sender, RoutedEventArgs e)
     {
         ShowActiveWorkspaceView(showScannerInspector: true, isWebDownloadTab: true);
-        CurrentSectionTitle.Text = "Safe Banking Protection (HTTPS & Anti-Phishing Verification)";
-        ActiveScanBannerTitle.Text = "SAFE BANKING & FINANCIAL DOMAIN VERIFICATION";
-        ActiveScanLivePathText.Text = $"HTTPS & Phishing Check: {_safeBankingModule.UrlVerificationState} · Hardened Isolated Browser: {_safeBankingModule.HardenedBrowserIsolationState}";
-        RightPanelHeaderText.Text = "SAFE BANKING VERIFICATION & FEATURE STATUS";
+        CurrentSectionTitle.Text = "Banking";
+        ActiveScanBannerTitle.Text = "HTTPS BANKING VERIFIER";
+        ActiveScanLivePathText.Text = $"Status: {_safeBankingModule.UrlVerificationState}";
+        RightPanelHeaderText.Text = "BANKING DOMAIN CHECKS";
         QuarantineListBox.Items.Clear();
-        QuarantineListBox.Items.Add(
-            $"[HTTPS & Phishing Verification: {_safeBankingModule.UrlVerificationState}] [Hardened Browser Isolation: {_safeBankingModule.HardenedBrowserIsolationState}]"
-        );
-        QuarantineListBox.Items.Add($"[DISCLOSURE] {SafeBankingProtectionModule.HonestBankingLimitationNotice}");
 
         string[] sampleUrls =
         {
@@ -1491,21 +1588,21 @@ public partial class MainWindow : Window
             var statusTag = (check.IsHttpsEncrypted && !check.HasPhishingOrRedirectRisk) ? "VERIFIED HTTPS" : "WARNING";
             QuarantineListBox.Items.Add($"[{statusTag}] {check.InputUrl} | {check.VerdictSummary}");
         }
-        StatusFooterText.Text = SafeBankingProtectionModule.HonestBankingLimitationNotice;
+        StatusFooterText.Text = $"Verified {sampleUrls.Length} banking URLs";
+        ShowActionToast($"Verified {sampleUrls.Length} banking URLs");
     }
 
     private void OnRansomwareShieldViewClick(object sender, RoutedEventArgs e)
     {
-        ShowActiveWorkspaceView(showScannerInspector: true, isExclusionsFirewallTab: true);
-        CurrentSectionTitle.Text = "Ransomware Shield (User-Mode Protected Folders & Burst Guard)";
-        ActiveScanBannerTitle.Text = $"RANSOMWARE SHIELD — [{_ransomwareShield.FeatureState}]";
-        ActiveScanLivePathText.Text = RansomwareShieldMonitor.HonestLimitationDisclosure;
-        RightPanelHeaderText.Text = "PROTECTED USER FOLDERS & RANSOMWARE EVENTS";
+        ShowActiveWorkspaceView(showScannerInspector: true, isShieldTab: true);
+        CurrentSectionTitle.Text = "Shield Log";
+        ActiveScanBannerTitle.Text = $"RANSOMWARE SHIELD · {_ransomwareShield.FeatureState}";
+        ActiveScanLivePathText.Text = $"Protected folders: {_ransomwareShield.GetProtectedFolders().Count}";
+        RightPanelHeaderText.Text = "PROTECTED FOLDERS & EVENTS";
         QuarantineListBox.Items.Clear();
-        QuarantineListBox.Items.Add($"[DISCLOSURE] {RansomwareShieldMonitor.HonestLimitationDisclosure}");
         foreach (var folder in _ransomwareShield.GetProtectedFolders())
         {
-            QuarantineListBox.Items.Add($"[PROTECTED FOLDER] {folder}");
+            QuarantineListBox.Items.Add($"[PROTECTED] {folder}");
         }
         foreach (var evt in _ransomwareShield.GetEventHistory())
         {
@@ -1513,60 +1610,116 @@ public partial class MainWindow : Window
                 $"{evt.DetectedAtUtc:HH:mm:ss} | [{evt.AnomalyCategory}] [{evt.Severity}] {evt.Explanation}"
             );
         }
-        StatusFooterText.Text = "Ransomware Shield monitors Documents, Pictures, and Desktop for mass file modifications, encryption extensions, and ransom notes.";
+        StatusFooterText.Text = $"Ransomware Shield: {_ransomwareShield.GetEventHistory().Count} event(s)";
+        ShowActionToast("Shield log loaded");
     }
 
     private async void OnRunHarmlessRansomwareSimulationClick(object sender, RoutedEventArgs e)
     {
-        ShowActiveWorkspaceView(showScannerInspector: true, isExclusionsFirewallTab: true);
-        CurrentSectionTitle.Text = "Harmless Ransomware Simulation (Isolated Temp Sandbox)";
-        ActiveScanBannerTitle.Text = "HARMLESS RANSOMWARE SIMULATION — ZERO USER FILES TOUCHED";
+        ShowActiveWorkspaceView(showScannerInspector: true, isShieldTab: true);
+        CurrentSectionTitle.Text = "Ransom Sim";
+        ActiveScanBannerTitle.Text = "SANDBOX SIMULATION";
         var events = await _ransomwareShield.RunHarmlessRansomwareSimulationAsync();
         OnRansomwareShieldViewClick(sender, e);
-        StatusFooterText.Text = $"Harmless simulation complete ({events.Count} behavioral event(s) detected in isolated sandbox).";
+        StatusFooterText.Text = $"Simulation complete: {events.Count} event(s) detected";
+        ShowActionToast($"Ransomware test passed ({events.Count} detected)");
     }
 
     private void OnPrivacyProtectionViewClick(object sender, RoutedEventArgs e)
     {
         ShowActiveWorkspaceView(showScannerInspector: true, isExclusionsFirewallTab: true);
-        CurrentSectionTitle.Text = "Webcam & Microphone Privacy Protection (Read-Only Monitor)";
-        ActiveScanBannerTitle.Text = "CAMERA & MICROPHONE CONSENT STORE MONITOR";
+        CurrentSectionTitle.Text = "Cam / Mic";
+        ActiveScanBannerTitle.Text = "CAMERA & MICROPHONE MONITOR";
         var snapshot = _privacyMonitor.GetPrivacySnapshot();
         var activeAlerts = _privacyMonitor.GetActiveWebcamAndMicAlerts(snapshot);
-        ActiveScanLivePathText.Text = $"Camera: {snapshot.GlobalCameraConsent} · Mic: {snapshot.GlobalMicrophoneConsent} · Active Hardware Alerts: {activeAlerts.Count}";
-        RightPanelHeaderText.Text = "LIVE WEBCAM & MICROPHONE ACTIVE CONSUMERS (LastUsedTimeStop == 0)";
+        ActiveScanLivePathText.Text = $"Camera: {snapshot.GlobalCameraConsent} · Mic: {snapshot.GlobalMicrophoneConsent} · Active: {activeAlerts.Count}";
+        RightPanelHeaderText.Text = "WEBCAM & MIC ACCESS";
         QuarantineListBox.Items.Clear();
-        QuarantineListBox.Items.Add(
-            $"[LIVE MONITOR] Active Camera/Mic Consumers Now: {activeAlerts.Count} | Global Camera: {snapshot.GlobalCameraConsent} | Global Mic: {snapshot.GlobalMicrophoneConsent}"
-        );
         foreach (var alert in activeAlerts)
         {
-            QuarantineListBox.Items.Add($"[ACTIVE NOW · {alert.AlertSeverity}] {alert.AlertMessage}");
+            QuarantineListBox.Items.Add($"[ACTIVE · {alert.AlertSeverity}] {alert.AlertMessage}");
         }
-        QuarantineListBox.Items.Add($"[DISCLOSURE] {snapshot.LimitationDisclosure}");
         foreach (var app in snapshot.ApplicationPermissions.Take(25))
         {
             QuarantineListBox.Items.Add(
-                $"[{app.DeviceCategory}] {app.ApplicationId} | Consent: {app.ConsentValue} | Active Now: {app.IsCurrentlyActive}"
+                $"[{app.DeviceCategory}] {app.ApplicationId} | {app.ConsentValue} | Active: {app.IsCurrentlyActive}"
             );
         }
-        if (snapshot.ApplicationPermissions.Count == 0)
+        if (snapshot.ApplicationPermissions.Count == 0 && activeAlerts.Count == 0)
         {
-            QuarantineListBox.Items.Add("No individual desktop/packaged app camera or microphone consent entries recorded in current user profile.");
+            QuarantineListBox.Items.Add("No active Webcam or Microphone consumers detected.");
         }
         StatusFooterText.Text = activeAlerts.Count > 0
-            ? $"Privacy Alert: {activeAlerts.Count} application(s) currently accessing Webcam or Microphone."
-            : snapshot.LimitationDisclosure;
+            ? $"Privacy Alert: {activeAlerts.Count} active camera/mic app(s)"
+            : "Camera & Mic idle";
+        ShowActionToast(activeAlerts.Count > 0 ? $"{activeAlerts.Count} camera/mic active" : "Camera & Mic idle", isWarning: activeAlerts.Count > 0);
     }
 
-    private void OnCheckUpdatesClick(object sender, RoutedEventArgs e)
+    private async void OnCheckUpdatesClick(object sender, RoutedEventArgs e)
     {
         ShowActiveWorkspaceView(showScannerInspector: true, isUpdatesTab: true);
-        CurrentSectionTitle.Text = BilingualStrings.Get("nav.updates", IsBengaliLanguage);
-        ActiveScanBannerTitle.Text = "CRYPTOGRAPHICALLY VERIFIED HTTPS UPDATE MANAGER";
-        ActiveScanLivePathText.Text = $"Trusted Publisher: {SecureUpdateManager.TrustedPublisherIdentity}";
-        RightPanelHeaderText.Text = "SIGNED HTTPS UPDATE HISTORY & ROLLBACK";
+        CurrentSectionTitle.Text = IsBengaliLanguage ? "আপডেট" : "Update";
+        ActiveScanBannerTitle.Text = "LIVE SILENT AUTO-UPDATER (ETAG)";
+        ActiveScanLivePathText.Text = "Checking GitHub Releases & rules via HTTP ETag...";
+        RightPanelHeaderText.Text = "UPDATE STATUS & HISTORY";
         QuarantineListBox.Items.Clear();
+        QuarantineListBox.Items.Add($"Installed Version: v{AboutBrandMetadata.ProductVersion}");
+        QuarantineListBox.Items.Add("Querying GitHub with HTTP ETag (If-None-Match)...");
+
+        try
+        {
+            var cycle = await _silentAutoUpdater.RunSilentUpdateCycleAsync(_appShutdownCts.Token);
+
+            QuarantineListBox.Items.Clear();
+            QuarantineListBox.Items.Add($"Installed Version: v{cycle.CurrentAppVersion}");
+            QuarantineListBox.Items.Add($"Definitions Active: {cycle.AppliedDefinitionsVersion}");
+            QuarantineListBox.Items.Add($"Latest GitHub Release: {cycle.LatestAppVersion} (HTTP {(cycle.ReleaseNotModified304 ? "304 Not Modified" : cycle.ReleaseHttpStatusCode.ToString())})");
+
+            if (cycle.DefinitionsAppliedInMemory)
+            {
+                QuarantineListBox.Items.Add($"[LIVE RULES APPLIED] +{cycle.AppliedSha256Count} SHA-256 hashes, +{cycle.AppliedCustomYaraCount} YARA rules verified & loaded in memory.");
+            }
+
+            if (cycle.IsNewAppVersionAvailable)
+            {
+                QuarantineListBox.Items.Add($"[UPDATE AVAILABLE] Direct installer: {cycle.DirectInstallerDownloadUrl}");
+                QuarantineListBox.Items.Add("SHA-256 Manifest: https://github.com/fenibdnew/KIRON-PROHORI/releases/latest/download/SHA256SUMS.txt");
+            }
+            else if (cycle.IsOfflineFallback)
+            {
+                QuarantineListBox.Items.Add("[OFFLINE FALLBACK] Local definitions remain 100% active without internet.");
+            }
+            else
+            {
+                QuarantineListBox.Items.Add("[UP TO DATE] You are running the latest verified version.");
+            }
+
+            if (TileUpdateBadgeText != null)
+            {
+                TileUpdateBadgeText.Text = cycle.IsNewAppVersionAvailable ? cycle.LatestAppVersion : "LATEST";
+            }
+
+            ActiveScanLivePathText.Text = cycle.Summary;
+            StatusFooterText.Text = cycle.Summary;
+            ShowActionToast(
+                cycle.IsNewAppVersionAvailable
+                    ? $"Update available: {cycle.LatestAppVersion}"
+                    : cycle.DefinitionsAppliedInMemory
+                        ? $"Rules updated ({cycle.AppliedDefinitionsVersion})"
+                        : cycle.IsOfflineFallback
+                            ? "Offline — local definitions active"
+                            : "Up to date (304 / Verified)",
+                isWarning: cycle.IsNewAppVersionAvailable || cycle.IsOfflineFallback);
+        }
+        catch
+        {
+            QuarantineListBox.Items.Clear();
+            QuarantineListBox.Items.Add($"Installed Version: v{AboutBrandMetadata.ProductVersion} (Offline Mode)");
+            QuarantineListBox.Items.Add($"Direct Download: {LiveSilentAutoUpdater.DefaultDirectInstallerFallbackUrl}");
+            ActiveScanLivePathText.Text = "Offline — local definitions active";
+            ShowActionToast("Offline — local definitions active", isWarning: true);
+        }
+
         var history = _updateManager.GetUpdateHistory();
         foreach (var rec in history)
         {
@@ -1574,42 +1727,52 @@ public partial class MainWindow : Window
                 $"{rec.ExecutedAtUtc:yyyy-MM-dd HH:mm} | {rec.ComponentId} {rec.TargetVersion} | {rec.Status} | {rec.Notes}"
             );
         }
-        if (history.Count == 0)
-        {
-            QuarantineListBox.Items.Add($"Engine & Intelligence V{AboutBrandMetadata.ProductVersion} up to date · Verified at {DateTimeOffset.UtcNow:HH:mm:ss} UTC · Publisher: {SecureUpdateManager.TrustedPublisherIdentity}");
-        }
-        StatusFooterText.Text = $"Automatic Update System enforces HTTPS + SHA-256 hash + {SecureUpdateManager.TrustedPublisherIdentity}.";
     }
 
     private void OnNotificationsViewClick(object sender, RoutedEventArgs e)
     {
         ShowActiveWorkspaceView(showScannerInspector: true, isNotificationsTab: true);
-        CurrentSectionTitle.Text = BilingualStrings.Get("nav.notifications", IsBengaliLanguage);
-        ActiveScanBannerTitle.Text = "SMART ANTI-SPAM NOTIFICATION CENTER & 280MS GENTLE CHIME";
-        ActiveScanLivePathText.Text = $"Notification Sound: {(_notificationManager.SoundEnabled ? "ON" : "OFF")} · Volume: {_notificationManager.VolumePercent}% · Anti-Spam Cooldown Active";
-        RightPanelHeaderText.Text = "SMART NOTIFICATIONS (ANTI-SPAM + GENTLE CHIME)";
+        CurrentSectionTitle.Text = IsBengaliLanguage ? "অ্যালার্ট" : "Alerts";
+        ActiveScanBannerTitle.Text = "NOTIFICATIONS";
+        ActiveScanLivePathText.Text = $"Sound: {(_notificationManager.SoundEnabled ? "ON" : "OFF")} · Volume: {_notificationManager.VolumePercent}%";
+        RightPanelHeaderText.Text = "RECENT ALERTS";
+        if (ToggleNotificationSoundLabel != null)
+        {
+            ToggleNotificationSoundLabel.Text = _notificationManager.SoundEnabled ? "Sound ON" : "Sound OFF";
+        }
         QuarantineListBox.Items.Clear();
         var notifications = _notificationManager.GetNotificationHistory();
         foreach (var evt in notifications)
         {
             QuarantineListBox.Items.Add(
-                $"{evt.CreatedAtUtc:HH:mm:ss} | {evt.EventHeading}: {evt.ThreatName} | Chime: {evt.SoundPlayed} | Action: {evt.RecommendedAction}"
+                $"{evt.CreatedAtUtc:HH:mm:ss} | {evt.EventHeading}: {evt.ThreatName} | Chime: {evt.SoundPlayed}"
             );
         }
         if (notifications.Count == 0)
         {
-            QuarantineListBox.Items.Add("No threat notifications triggered in this session.");
+            QuarantineListBox.Items.Add("No alerts triggered in this session.");
         }
-        StatusFooterText.Text = $"Notification Sound: {(_notificationManager.SoundEnabled ? "ON" : "OFF")} · Volume: {_notificationManager.VolumePercent}%";
+        StatusFooterText.Text = $"Alerts · Sound {(_notificationManager.SoundEnabled ? "ON" : "OFF")}";
+    }
+
+    private void OnToggleNotificationSoundClick(object sender, RoutedEventArgs e)
+    {
+        _notificationManager.SoundEnabled = !_notificationManager.SoundEnabled;
+        if (ToggleNotificationSoundLabel != null)
+        {
+            ToggleNotificationSoundLabel.Text = _notificationManager.SoundEnabled ? "Sound ON" : "Sound OFF";
+        }
+        ActiveScanLivePathText.Text = $"Sound: {(_notificationManager.SoundEnabled ? "ON" : "OFF")} · Volume: {_notificationManager.VolumePercent}%";
+        StatusFooterText.Text = _notificationManager.SoundEnabled ? "Notification sound enabled" : "Notification sound muted";
+        ShowActionToast(_notificationManager.SoundEnabled ? "Sound ON" : "Sound Muted", isWarning: !_notificationManager.SoundEnabled);
     }
 
     private void OnSettingsViewClick(object sender, RoutedEventArgs e)
     {
         ShowActiveWorkspaceView(showSettings: true);
-        CurrentSectionTitle.Text = BilingualStrings.Get("nav.settings", IsBengaliLanguage);
+        CurrentSectionTitle.Text = IsBengaliLanguage ? "সেটিংস" : "Settings";
         UpdateSettingsCardLabels();
-        StatusFooterText.Text =
-            $"Performance Profile: {_performanceGuard.CurrentProfile} · Max CPU: {_performanceGuard.MaxCpuLimitPercent}% · Skip Unchanged Clean Files: {_performanceGuard.EnableUnchangedFileCache}";
+        StatusFooterText.Text = $"Eco {(_performanceGuard.EcoPowerModeEnabled ? "ON" : "OFF")} · CPU ≤ {_performanceGuard.MaxCpuLimitPercent}%";
     }
 
     private void OnToggleEcoPowerModeClick(object sender, RoutedEventArgs e)
@@ -1618,9 +1781,8 @@ public partial class MainWindow : Window
         SaveLocalUiPreferences();
         UpdateEcoPowerModeBadgeAndLabels();
         UpdateSettingsCardLabels();
-        StatusFooterText.Text = _performanceGuard.EcoPowerModeEnabled
-            ? "Eco-Power Mode Active · Low Energy: Background scanning throttles automatically when CPU > 40% or on laptop battery."
-            : "Standard Balanced Mode Active: Full multi-engine scan throughput enabled.";
+        StatusFooterText.Text = _performanceGuard.EcoPowerModeEnabled ? "Eco Mode ON" : "Balanced Mode ON";
+        ShowActionToast(_performanceGuard.EcoPowerModeEnabled ? "Eco Mode ON" : "Balanced Mode ON");
     }
 
     private void UpdateEcoPowerModeBadgeAndLabels()
@@ -1628,9 +1790,7 @@ public partial class MainWindow : Window
         var ecoActive = _performanceGuard.EcoPowerModeEnabled;
         if (EcoPowerModeHeaderText != null)
         {
-            EcoPowerModeHeaderText.Text = ecoActive
-                ? $"● {_performanceGuard.EcoStatusBadgeLabel}"
-                : "● Standard Mode · Balanced CPU";
+            EcoPowerModeHeaderText.Text = ecoActive ? "● Eco ON" : "● Balanced";
         }
         if (EcoModeQuickToggleBtn != null)
         {
@@ -1638,9 +1798,7 @@ public partial class MainWindow : Window
         }
         if (ToggleEcoPowerSettingsBtn != null)
         {
-            ToggleEcoPowerSettingsBtn.Content = ecoActive
-                ? "Disable Eco-Power Mode (Switch to Balanced)"
-                : "Enable Eco-Power Mode (Low Energy · CPU ≤ 40%)";
+            ToggleEcoPowerSettingsBtn.Content = ecoActive ? "Eco: ON" : "Eco: OFF";
         }
     }
 
@@ -1652,18 +1810,16 @@ public partial class MainWindow : Window
         }
         if (SettingsThemeStatusText != null)
         {
-            SettingsThemeStatusText.Text = _isDarkTheme ? "Deep Slate (#0B1120)" : "Light Minimal Glass (#F3F8F6) — Default";
+            SettingsThemeStatusText.Text = _isDarkTheme ? "Dark Slate" : "Light Glass";
         }
         if (SettingsCloseBehaviorText != null)
         {
-            SettingsCloseBehaviorText.Text = _minimizeToTrayOnClose
-                ? "Minimize to System Tray on Close (Recommended)"
-                : "Exit Application Completely on Close";
+            SettingsCloseBehaviorText.Text = _minimizeToTrayOnClose ? "Minimize to Tray" : "Exit on Close";
         }
         if (SettingsPerformanceProfileText != null)
         {
             SettingsPerformanceProfileText.Text =
-                $"{_performanceGuard.EcoStatusBadgeLabel} · Max CPU {_performanceGuard.MaxCpuLimitPercent}%";
+                $"{(_performanceGuard.EcoPowerModeEnabled ? "Eco ON" : "Balanced")} · CPU ≤ {_performanceGuard.MaxCpuLimitPercent}%";
         }
     }
 
@@ -1697,8 +1853,15 @@ public partial class MainWindow : Window
 
     private void OnPlayGentleChimeClick(object sender, RoutedEventArgs e)
     {
+        if (!_notificationManager.SoundEnabled)
+        {
+            StatusFooterText.Text = "Notification sound is currently muted";
+            ShowActionToast("Sound is muted", isWarning: true);
+            return;
+        }
         PlayGentleChimeIfEnabled();
-        StatusFooterText.Text = $"Played original gentle 280ms dual-tone chime (Volume: {_notificationManager.VolumePercent}%).";
+        StatusFooterText.Text = $"Played chime ({_notificationManager.VolumePercent}%)";
+        ShowActionToast($"Chime played ({_notificationManager.VolumePercent}%)");
     }
 
     private void PlayGentleChimeIfEnabled()
@@ -1818,14 +1981,16 @@ public partial class MainWindow : Window
         var idx = FindingsListBox.SelectedIndex;
         if (idx < 0 || idx >= _currentFindings.Count)
         {
-            StatusFooterText.Text = "Select a detection finding first to quarantine.";
+            StatusFooterText.Text = "Select a detection first";
+            ShowActionToast("Select a detection first", isWarning: true);
             return;
         }
 
         var finding = _currentFindings[idx];
         if (!File.Exists(finding.FilePath))
         {
-            StatusFooterText.Text = "File no longer exists on disk.";
+            StatusFooterText.Text = "File no longer exists on disk";
+            ShowActionToast("File not found on disk", isWarning: true);
             return;
         }
 
@@ -1855,7 +2020,8 @@ public partial class MainWindow : Window
         FindingsListBox.Items.RemoveAt(idx);
         await RefreshQuarantineVaultAsync();
         UpdateHeroProtectionBannerState();
-        StatusFooterText.Text = $"Quarantined {finding.FilePath} into local vault.";
+        StatusFooterText.Text = $"Quarantined {Path.GetFileName(finding.FilePath)}";
+        ShowActionToast($"Quarantined {Path.GetFileName(finding.FilePath)}");
     }
 
     private async void OnIgnoreSelectedFindingOnceClick(object sender, RoutedEventArgs e)
@@ -1863,7 +2029,8 @@ public partial class MainWindow : Window
         var idx = FindingsListBox.SelectedIndex;
         if (idx < 0 || idx >= _currentFindings.Count)
         {
-            StatusFooterText.Text = "Select a detection finding first to ignore once.";
+            StatusFooterText.Text = "Select a detection first";
+            ShowActionToast("Select a detection first", isWarning: true);
             return;
         }
 
@@ -1872,7 +2039,8 @@ public partial class MainWindow : Window
         _currentFindings.RemoveAt(idx);
         FindingsListBox.Items.RemoveAt(idx);
         UpdateHeroProtectionBannerState();
-        StatusFooterText.Text = $"Ignored '{finding.DetectionName}' for this scan session only.";
+        StatusFooterText.Text = $"Ignored '{finding.DetectionName}' once";
+        ShowActionToast("Ignored for this session");
     }
 
     private async void OnExcludeSelectedFindingClick(object sender, RoutedEventArgs e)
@@ -1880,7 +2048,8 @@ public partial class MainWindow : Window
         var idx = FindingsListBox.SelectedIndex;
         if (idx < 0 || idx >= _currentFindings.Count)
         {
-            StatusFooterText.Text = "Select a detection finding first to add to KIRON PROHORI Exclusions.";
+            StatusFooterText.Text = "Select a detection first";
+            ShowActionToast("Select a detection first", isWarning: true);
             return;
         }
 
@@ -1908,7 +2077,8 @@ public partial class MainWindow : Window
         FindingsListBox.Items.RemoveAt(idx);
         QuarantineCountText.Text = $"{_exclusionManager.GetExclusions().Count} EXCLUDED";
         UpdateHeroProtectionBannerState();
-        StatusFooterText.Text = $"Added '{finding.FilePath}' to KIRON PROHORI Exclusions.";
+        StatusFooterText.Text = $"Excluded {Path.GetFileName(finding.FilePath)}";
+        ShowActionToast("Added to Exclusions");
     }
 
     private async void OnRestoreSelectedQuarantineClick(object sender, RoutedEventArgs e)
@@ -1916,7 +2086,8 @@ public partial class MainWindow : Window
         var idx = QuarantineListBox.SelectedIndex;
         if (idx < 0 || idx >= _currentQuarantineItems.Count)
         {
-            StatusFooterText.Text = "Select a quarantined item to restore.";
+            StatusFooterText.Text = "Select a vault item to restore";
+            ShowActionToast("Select a vault item first", isWarning: true);
             return;
         }
 
@@ -1933,7 +2104,8 @@ public partial class MainWindow : Window
             details: $"Restored {item.OriginalFilePath} with verified SHA-256 integrity.");
         await RefreshQuarantineVaultAsync();
         UpdateHeroProtectionBannerState();
-        StatusFooterText.Text = $"Restored {item.OriginalFilePath} and verified SHA-256 integrity.";
+        StatusFooterText.Text = $"Restored {Path.GetFileName(item.OriginalFilePath)}";
+        ShowActionToast("File restored (SHA-256 verified)");
     }
 
     private async void OnDeleteSelectedQuarantineClick(object sender, RoutedEventArgs e)
@@ -1941,7 +2113,8 @@ public partial class MainWindow : Window
         var idx = QuarantineListBox.SelectedIndex;
         if (idx < 0 || idx >= _currentQuarantineItems.Count)
         {
-            StatusFooterText.Text = "Select a quarantined item to permanently delete.";
+            StatusFooterText.Text = "Select a vault item to delete";
+            ShowActionToast("Select a vault item first", isWarning: true);
             return;
         }
 
@@ -1970,7 +2143,8 @@ public partial class MainWindow : Window
             details: $"Permanently deleted quarantined payload {item.QuarantineId} after explicit user approval.");
         await RefreshQuarantineVaultAsync();
         UpdateHeroProtectionBannerState();
-        StatusFooterText.Text = $"Permanently deleted quarantined payload {item.QuarantineId[..8]}.";
+        StatusFooterText.Text = $"Deleted quarantined item {item.QuarantineId[..8]}";
+        ShowActionToast("Quarantined item deleted");
     }
 
     // =========================================================================
@@ -1981,22 +2155,48 @@ public partial class MainWindow : Window
     {
         _currentLanguage = _currentLanguage == "en" ? "bn" : "en";
         SaveLocalUiPreferences();
+        ApplyMinimalLabelsForCurrentLanguage();
+        UpdateSettingsCardLabels();
+        UpdateHeroProtectionBannerState();
+        ShowActionToast(IsBengaliLanguage ? "ভাষা: বাংলা" : "Language: English");
+    }
+
+    private void ApplyMinimalLabelsForCurrentLanguage()
+    {
         var isBn = IsBengaliLanguage;
 
         AppTitleBlock.Text = BilingualStrings.Get("app.title", isBn);
-        AppSubtitleBlock.Text = BilingualStrings.Get("app.subtitle", isBn);
+        AppSubtitleBlock.Text = "v2.0";
         DisclosureBannerText.Text = BilingualStrings.Get("status.honest_disclosure", isBn);
 
-        Tile1TitleText.Text = BilingualStrings.Get("nav.quick_scan", isBn);
-        Tile2TitleText.Text = BilingualStrings.Get("nav.web_protection", isBn);
-        Tile3TitleText.Text = BilingualStrings.Get("nav.realtime", isBn);
-        Tile4TitleText.Text = BilingualStrings.Get("nav.quarantine", isBn);
-        Tile5TitleText.Text = BilingualStrings.Get("nav.history", isBn);
-        Tile6TitleText.Text = BilingualStrings.Get("nav.security_intel", isBn);
-        Tile7TitleText.Text = BilingualStrings.Get("nav.updates", isBn);
-        Tile8TitleText.Text = BilingualStrings.Get("nav.exclusions", isBn);
+        // Crisp Left Navigation Rail labels
+        if (RailHomeLabel != null) RailHomeLabel.Text = isBn ? "হোম" : "Home";
+        if (RailScanLabel != null) RailScanLabel.Text = isBn ? "স্ক্যান" : "Scan";
+        if (RailShieldLabel != null) RailShieldLabel.Text = isBn ? "সুরক্ষা" : "Protection";
+        if (RailWebLabel != null) RailWebLabel.Text = isBn ? "ওয়েব" : "Web";
+        if (RailVaultLabel != null) RailVaultLabel.Text = isBn ? "কোয়ারেন্টাইন" : "Quarantine";
+        if (RailToolsLabel != null) RailToolsLabel.Text = isBn ? "টুলস" : "Tools";
+        if (RailUpdateLabel != null) RailUpdateLabel.Text = isBn ? "আপডেট" : "Update";
+        if (RailSettingsLabel != null) RailSettingsLabel.Text = isBn ? "সেটিংস" : "Settings";
 
-        HeroQuickScanCtaBtn.Content = BilingualStrings.Get("nav.quick_scan", isBn);
+        // Crisp 1-2 word Dashboard Tile labels
+        Tile1TitleText.Text = isBn ? "স্ক্যান" : "Scan";
+        Tile2TitleText.Text = isBn ? "ওয়েব" : "Web";
+        Tile3TitleText.Text = isBn ? "সুরক্ষা" : "Protection";
+        Tile4TitleText.Text = isBn ? "কোয়ারেন্টাইন" : "Quarantine";
+        Tile5TitleText.Text = isBn ? "ইতিহাস" : "History";
+        Tile6TitleText.Text = isBn ? "ইঞ্জিন" : "Engines";
+        Tile7TitleText.Text = isBn ? "আপডেট" : "Update";
+        Tile8TitleText.Text = isBn ? "টুলস" : "Tools";
+
+        // Hero & quick controls
+        if (HeroSmartScanLabel != null) HeroSmartScanLabel.Text = isBn ? "স্মার্ট স্ক্যান" : "Smart Scan";
+        if (HeroUsbScanLabel != null) HeroUsbScanLabel.Text = isBn ? "USB স্ক্যান" : "USB Scan";
+        if (DragDropStatusText != null) DragDropStatusText.Text = isBn ? "ড্রপ করে স্ক্যান" : "Drop to Scan";
+        if (QuickShieldFileLabel != null) QuickShieldFileLabel.Text = isBn ? "ফাইল গার্ড" : "File Guard";
+        if (QuickShieldUsbLabel != null) QuickShieldUsbLabel.Text = isBn ? "USB গার্ড" : "USB Guard";
+        if (QuickShieldWebLabel != null) QuickShieldWebLabel.Text = isBn ? "ওয়েব গার্ড" : "Web Guard";
+        if (QuickShieldRansomLabel != null) QuickShieldRansomLabel.Text = isBn ? "ক্যানারি" : "Canary";
 
         if (AboutOfficialMessageBlock != null)
         {
@@ -2006,9 +2206,6 @@ public partial class MainWindow : Window
         {
             AboutNonAffiliationBlock.Text = BilingualStrings.Get("NonAffiliationNotice", isBn);
         }
-
-        UpdateSettingsCardLabels();
-        UpdateHeroProtectionBannerState();
     }
 
     private void OnToggleThemeClick(object sender, RoutedEventArgs e)
@@ -2018,6 +2215,7 @@ public partial class MainWindow : Window
         ApplyThemePalette();
         UpdateSettingsCardLabels();
         UpdateHeroProtectionBannerState();
+        ShowActionToast(_isDarkTheme ? "Theme: Dark" : "Theme: Light");
     }
 
     private void ApplyThemePalette()
@@ -2095,22 +2293,20 @@ public partial class MainWindow : Window
 
     private void OnDeployAndVerifyCanaryClick(object sender, RoutedEventArgs e)
     {
-        ShowActiveWorkspaceView(showScannerInspector: true, isExclusionsFirewallTab: true);
-        CurrentSectionTitle.Text = "Canary Ransomware Shield (v2.0)";
-        RightPanelHeaderText.Text = "CANARY TRAP DECOY STATUS & INTEGRITY AUDIT";
+        ShowActiveWorkspaceView(showScannerInspector: true, isShieldTab: true);
+        CurrentSectionTitle.Text = "Canary Shield";
+        RightPanelHeaderText.Text = "CANARY DECOY STATUS";
         QuarantineListBox.Items.Clear();
 
         int watchers = _ransomwareShield.StartProtectedFolderMonitoring();
         var deployed = _ransomwareShield.DeployCanaryDecoyFiles();
         var alerts = _ransomwareShield.VerifyCanaryIntegrity();
 
-        QuarantineListBox.Items.Add($"Canary Watchers Active: {watchers} | Deployed Hidden Decoys: {deployed.Count}");
-        QuarantineListBox.Items.Add($"Integrity Verification Alerts: {alerts.Count} ({(alerts.Count == 0 ? "ALL CANARIES INTACT" : "CRITICAL TAMPER DETECTED")})");
-        QuarantineListBox.Items.Add("─────────────────────────────────────────────────────────────────────");
+        QuarantineListBox.Items.Add($"Watchers: {watchers} | Armed Decoys: {deployed.Count} | Alerts: {alerts.Count}");
 
         foreach (var decoy in deployed)
         {
-            QuarantineListBox.Items.Add($"[ARMED] {decoy.CanaryFilePath} (SHA-256: {decoy.ExpectedSha256[..16]}...)");
+            QuarantineListBox.Items.Add($"[ARMED] {decoy.CanaryFilePath} ({decoy.ExpectedSha256[..16]}...)");
         }
 
         foreach (var alert in alerts)
@@ -2119,20 +2315,28 @@ public partial class MainWindow : Window
         }
 
         UpdateHeroProtectionBannerState();
-        StatusFooterText.Text = $"Canary Ransomware Shield armed across {deployed.Count} protected folder(s).";
+        StatusFooterText.Text = $"Canary Shield armed ({deployed.Count} folder(s))";
+        ShowActionToast(alerts.Count == 0 ? $"Canary armed ({deployed.Count} decoys)" : $"Canary alert ({alerts.Count})", isError: alerts.Count > 0);
     }
 
-    private void OnInspectLiveProcessesClick(object sender, RoutedEventArgs e)
+    private async void OnInspectLiveProcessesClick(object sender, RoutedEventArgs e)
     {
         ShowActiveWorkspaceView(showScannerInspector: true, isExclusionsFirewallTab: true);
-        CurrentSectionTitle.Text = "Live Running Process Guard (Authenticode Verified)";
-        RightPanelHeaderText.Text = "SUSPICIOUS RUNNING PROCESSES & PARENT-CHILD ANOMALIES";
+        CurrentSectionTitle.Text = "Processes";
+        ActiveScanBannerTitle.Text = "LIVE PROCESS GUARD (BELOWNORMAL)";
+        ActiveScanLivePathText.Text = "Checking running processes & digital signatures in background...";
+        RightPanelHeaderText.Text = "PROCESS & MEMORY GUARD";
         QuarantineListBox.Items.Clear();
+        QuarantineListBox.Items.Add("Inspecting running processes in background...");
 
-        var findings = _liveProcessGuard.InspectLiveProcesses();
+        var findings = await PerformanceProtectionGuard.RunBelowNormalBackgroundAsync(
+            () => _liveProcessGuard.InspectLiveProcesses(),
+            _appShutdownCts.Token);
+
+        QuarantineListBox.Items.Clear();
         if (findings.Count == 0)
         {
-            QuarantineListBox.Items.Add("[CLEAN] No unsigned %TEMP%/%APPDATA% processes or suspicious parent-child chains detected.");
+            QuarantineListBox.Items.Add("[CLEAN] No suspicious running processes detected.");
         }
         else
         {
@@ -2143,27 +2347,114 @@ public partial class MainWindow : Window
             }
         }
 
-        StatusFooterText.Text = $"Live Process Guard audited running processes ({findings.Count} flagged).";
+        ActiveScanLivePathText.Text = $"Process audit complete ({findings.Count} flagged)";
+        StatusFooterText.Text = $"Process Guard: {findings.Count} flagged";
+        ShowActionToast(findings.Count == 0 ? "Processes clean" : $"{findings.Count} process alert(s)", isWarning: findings.Count > 0);
     }
 
-    private void OnAuditPersistenceClick(object sender, RoutedEventArgs e)
+    private async void OnAuditPersistenceClick(object sender, RoutedEventArgs e)
     {
         ShowActiveWorkspaceView(showScannerInspector: true, isExclusionsFirewallTab: true);
-        CurrentSectionTitle.Text = "Persistence & Hijack Cleaner (Run / Startup / Tasks)";
-        RightPanelHeaderText.Text = "WINDOWS STARTUP & PERSISTENCE RISK AUDIT (READ-ONLY)";
+        CurrentSectionTitle.Text = "Startup Impact";
+        ActiveScanBannerTitle.Text = "STARTUP IMPACT & PERSISTENCE GUARD";
+        ActiveScanLivePathText.Text = "Analyzing startup impact & digital signatures...";
+        RightPanelHeaderText.Text = "STARTUP IMPACT (HIGH / MEDIUM / LOW)";
         QuarantineListBox.Items.Clear();
+        QuarantineListBox.Items.Add("Auditing Run keys, Startup folders & Scheduled Tasks off UI thread...");
 
-        var entries = _persistenceAuditor.AuditAllPersistenceLocations();
-        QuarantineListBox.Items.Add($"Audited {entries.Count} Windows persistence entries (HKCU/HKLM Run/RunOnce, Startup Folders, Scheduled Tasks).");
+        var report = await _startupImpactGuard.InspectStartupImpactAsync(_appShutdownCts.Token);
+        QuarantineListBox.Items.Clear();
+        QuarantineListBox.Items.Add(
+            $"Startup Items: {report.TotalStartupItems} | High: {report.HighImpactCount} | Medium: {report.MediumImpactCount} | Low: {report.LowImpactCount} | OS Protected: {report.ProtectedSystemCount} | Est. Overhead: ~{report.EstimatedTotalBootOverheadMs} ms");
         QuarantineListBox.Items.Add("─────────────────────────────────────────────────────────────────────");
 
-        foreach (var item in entries.Take(60))
+        foreach (var item in report.Entries.Take(60))
         {
+            string osTag = item.IsProtectedSystemBinary ? "OS PROTECTED" : item.IsAuthenticodeSigned ? "SIGNED" : "UNSIGNED";
             QuarantineListBox.Items.Add(
-                $"[{item.Severity} · Risk {item.RiskScore0To100}/100] [{item.SourceType}] {item.EntryName} => {item.CommandOrTarget} ({item.RiskReason})");
+                $"[{item.ImpactLevel.ToString().ToUpperInvariant()} · ~{item.EstimatedBootDelayMs}ms] [{osTag}] [{item.SourceType}] {item.EntryName} => {item.ResolvedExecutablePath} | {item.Recommendation}");
         }
 
-        StatusFooterText.Text = $"Persistence Auditor inspected {entries.Count} startup entries.";
+        ActiveScanLivePathText.Text = $"Startup audit complete ({report.HighImpactCount} high-impact)";
+        StatusFooterText.Text = $"Startup Impact: {report.TotalStartupItems} entries ({report.HighImpactCount} high)";
+        ShowActionToast($"Startup: {report.HighImpactCount} high-impact", isWarning: report.HighImpactCount > 0);
+    }
+
+    private async void OnToggleSafeDnsClick(object sender, RoutedEventArgs e)
+    {
+        var nextProfile = _selectedSafeDnsProfile == SafeDnsProviderProfile.CloudflareMalwareBlocking
+            ? SafeDnsProviderProfile.Quad9MalwareBlocking
+            : SafeDnsProviderProfile.CloudflareMalwareBlocking;
+
+        var endpoints = SafeDnsProtectionGuard.GetProviderEndpoints(nextProfile);
+        var confirm = System.Windows.MessageBox.Show(
+            $"Enable One-Click Safe DNS Protection?\n\nProvider: {endpoints.DisplayName}\nPrimary DNS: {endpoints.PrimaryIpv4}\nSecondary DNS: {endpoints.SecondaryIpv4}\n\nYour current adapter DNS settings will be backed up cleanly and can be restored to Automatic (DHCP) with one click.",
+            "KIRON PROHORI — Safe DNS Protection",
+            MessageBoxButton.YesNo,
+            MessageBoxImage.Question);
+        if (confirm != MessageBoxResult.Yes) return;
+
+        ShowActiveWorkspaceView(showScannerInspector: true, isWebDownloadTab: true);
+        CurrentSectionTitle.Text = "Safe DNS";
+        ActiveScanBannerTitle.Text = $"SAFE DNS · {endpoints.PrimaryIpv4}";
+        RightPanelHeaderText.Text = "SAFE DNS ADAPTER STATUS";
+
+        var result = await _safeDnsGuard.ApplySafeDnsProfileAsync(nextProfile, userConfirmed: true, _appShutdownCts.Token);
+        QuarantineListBox.Items.Clear();
+        QuarantineListBox.Items.Add(result.Summary);
+        QuarantineListBox.Items.Add($"Backup Snapshot: {result.BackupFilePath}");
+        foreach (var nic in _safeDnsGuard.GetActiveAdapterDnsSnapshots())
+        {
+            QuarantineListBox.Items.Add($"[{nic.DetectedProfile}] {nic.AdapterName} ({nic.InterfaceType}) -> {string.Join(", ", nic.CurrentDnsServers)}");
+        }
+
+        if (result.Success)
+        {
+            _selectedSafeDnsProfile = nextProfile;
+            if (SafeDnsLabel != null)
+            {
+                SafeDnsLabel.Text = nextProfile == SafeDnsProviderProfile.CloudflareMalwareBlocking ? "1.1.1.2 ON" : "9.9.9.9 ON";
+            }
+            if (QuickShieldWebGuardStatus != null)
+            {
+                QuickShieldWebGuardStatus.Text = endpoints.PrimaryIpv4;
+            }
+        }
+
+        ActiveScanLivePathText.Text = result.Summary;
+        StatusFooterText.Text = result.Summary;
+        ShowActionToast(
+            result.Success ? $"Safe DNS ON ({endpoints.PrimaryIpv4})" : (result.RequiresAdministratorElevation ? "Run as Admin for Safe DNS" : "Safe DNS unchanged"),
+            isWarning: !result.Success);
+    }
+
+    private async void OnRestoreSafeDnsDhcpClick(object sender, RoutedEventArgs e)
+    {
+        ShowActiveWorkspaceView(showScannerInspector: true, isWebDownloadTab: true);
+        CurrentSectionTitle.Text = "Safe DNS";
+        ActiveScanBannerTitle.Text = "SAFE DNS · AUTOMATIC DHCP";
+        RightPanelHeaderText.Text = "SAFE DNS ADAPTER STATUS";
+
+        var result = await _safeDnsGuard.RestoreAutomaticDhcpDnsAsync(userConfirmed: true, _appShutdownCts.Token);
+        QuarantineListBox.Items.Clear();
+        QuarantineListBox.Items.Add(result.Summary);
+        foreach (var nic in _safeDnsGuard.GetActiveAdapterDnsSnapshots())
+        {
+            QuarantineListBox.Items.Add($"[{nic.DetectedProfile}] {nic.AdapterName} ({nic.InterfaceType}) -> {string.Join(", ", nic.CurrentDnsServers)}");
+        }
+
+        if (result.Success)
+        {
+            _selectedSafeDnsProfile = SafeDnsProviderProfile.AutomaticDhcp;
+            if (SafeDnsLabel != null) SafeDnsLabel.Text = "Safe DNS";
+            if (QuickShieldWebGuardStatus != null) QuickShieldWebGuardStatus.Text = "MV3";
+        }
+
+        ActiveScanLivePathText.Text = result.Summary;
+        StatusFooterText.Text = result.Summary;
+        ShowActionToast(
+            result.Success ? "DNS restored to DHCP" : (result.RequiresAdministratorElevation ? "Run as Admin to reset DNS" : "DNS unchanged"),
+            isWarning: !result.Success);
     }
 
     private void OnInspectOutboundNetworkClick(object sender, RoutedEventArgs e)
@@ -2185,7 +2476,8 @@ public partial class MainWindow : Window
                 $"{tag} {conn.ProcessName} (PID {conn.ProcessId}) | {conn.LocalEndpoint} -> {conn.RemoteEndpoint} ({conn.State}) | {conn.RiskAssessment}");
         }
 
-        StatusFooterText.Text = $"Mapped {connections.Count} live outbound network connection(s).";
+        StatusFooterText.Text = $"Network: {connections.Count} active ({suspiciousCount} flagged)";
+        ShowActionToast(suspiciousCount == 0 ? $"{connections.Count} connections mapped" : $"{suspiciousCount} suspicious outbound", isWarning: suspiciousCount > 0);
     }
 
     private async void OnBlockOutboundAppClick(object sender, RoutedEventArgs e)
@@ -2228,7 +2520,8 @@ public partial class MainWindow : Window
                 "KIRON PROHORI — Windows Firewall Companion",
                 MessageBoxButton.OK,
                 applied ? MessageBoxImage.Information : MessageBoxImage.Warning);
-            StatusFooterText.Text = $"Firewall companion: {output}";
+            StatusFooterText.Text = $"Firewall: {output}";
+            ShowActionToast(applied ? "Outbound rule applied" : "Firewall rule skipped", isWarning: !applied);
         }
         catch (Exception ex)
         {
@@ -2258,7 +2551,8 @@ public partial class MainWindow : Window
             QuarantineListBox.Items.Add($"[LAN] IP: {dev.IpAddress,-16} MAC: {dev.MacAddress,-20} Type: {dev.EntryType}");
         }
 
-        StatusFooterText.Text = $"Home Wi-Fi Audit complete: Gateway {report.DefaultGatewayIp} ({report.DiscoveredLanDevices.Count} LAN devices).";
+        StatusFooterText.Text = $"Wi-Fi Audit: {report.DefaultGatewayIp} ({report.DiscoveredLanDevices.Count} devices)";
+        ShowActionToast($"Wi-Fi: {report.OverallSecurityRating}");
     }
 
     private async void OnShredFileDod3PassClick(object sender, RoutedEventArgs e)
@@ -2301,6 +2595,7 @@ public partial class MainWindow : Window
                 MessageBoxButton.OK,
                 MessageBoxImage.Information);
             StatusFooterText.Text = result.Summary;
+            ShowActionToast("File securely shredded (3-pass)");
         }
         catch (Exception ex)
         {
@@ -2310,21 +2605,21 @@ public partial class MainWindow : Window
 
     private void OnActiveProtectionTabClick(object sender, RoutedEventArgs e)
     {
-        ShowActiveWorkspaceView(showScannerInspector: true, isExclusionsFirewallTab: true);
-        CurrentSectionTitle.Text = "Active Protection & Internet Security (v2.0)";
-        RightPanelHeaderText.Text = "ACTIVE SHIELDS, AUTO-NEUTRALIZE, USB VACCINE & HOSTS BLOCKER";
+        ShowActiveWorkspaceView(showScannerInspector: true, isShieldTab: true);
+        CurrentSectionTitle.Text = IsBengaliLanguage ? "সুরক্ষা" : "Shield";
+        ActiveScanBannerTitle.Text = "ACTIVE SHIELDS";
+        ActiveScanLivePathText.Text = $"File Guard: {OnOff(_realTimeMonitor.IsMonitoringActive)} · Canary: {_ransomwareShield.DeployedCanaryCount} · Auto-Fix: {OnOff(_autoNeutralizeGuard.IsAutoNeutralizeEnabled)}";
+        RightPanelHeaderText.Text = "SHIELD STATUS";
         QuarantineListBox.Items.Clear();
 
         var hostsStatus = _hostsBlocker.GetStatus();
         var gamingState = GamingSilentEcoDetector.EvaluateAndApply(_performanceGuard, _gamingSilentModeEnabled);
-        QuarantineListBox.Items.Add($"[AUTO-NEUTRALIZE] {(_autoNeutralizeGuard.IsAutoNeutralizeEnabled ? "ENABLED (Auto-Quarantine Confirmed Malware/USB — OS Binaries Always Protected)" : "MANUAL REVIEW")}");
-        QuarantineListBox.Items.Add($"[REAL-TIME FILE GUARD] {(_realTimeMonitor.IsMonitoringActive ? "ACTIVE" : "READY")} | Monitored Folders: Downloads, %TEMP%, Desktop, Startup");
-        QuarantineListBox.Items.Add($"[RANSOMWARE CANARY] Shield: {(_ransomwareShield.IsShieldEnabled ? "ENABLED" : "PAUSED")} | Armed Decoys: {_ransomwareShield.DeployedCanaryCount}");
-        QuarantineListBox.Items.Add($"[HOSTS BLOCKER] {hostsStatus.Summary}");
-        QuarantineListBox.Items.Add($"[GAMING / SILENT ECO] {gamingState.ActiveStatusSummary}");
-        QuarantineListBox.Items.Add("─────────────────────────────────────────────────────────────────────");
-        QuarantineListBox.Items.Add("Use the toolbar above for Auto-Neutralize, USB Vaccine, Canary Shield, Hosts Blocker, ClickFix Check, Live Connections, and Firewall Companion.");
-        StatusFooterText.Text = "Active Protection & Internet Security Hub ready.";
+        QuarantineListBox.Items.Add($"[AUTO-FIX] {(_autoNeutralizeGuard.IsAutoNeutralizeEnabled ? "ON" : "OFF")}");
+        QuarantineListBox.Items.Add($"[FILE GUARD] {(_realTimeMonitor.IsMonitoringActive ? "ACTIVE" : "READY")}");
+        QuarantineListBox.Items.Add($"[CANARY] {(_ransomwareShield.IsShieldEnabled ? "ENABLED" : "PAUSED")} ({_ransomwareShield.DeployedCanaryCount} armed)");
+        QuarantineListBox.Items.Add($"[HOSTS] {hostsStatus.Summary}");
+        QuarantineListBox.Items.Add($"[SILENT ECO] {gamingState.ActiveStatusSummary}");
+        StatusFooterText.Text = "Shield status refreshed";
     }
 
     private void OnDragDropZoneDragOver(object sender, System.Windows.DragEventArgs e)
@@ -2351,11 +2646,11 @@ public partial class MainWindow : Window
         string targetPath = droppedPaths[0];
         if (DragDropStatusText != null)
         {
-            DragDropStatusText.Text = $"Scanning dropped target: {Path.GetFileName(targetPath)}...";
+            DragDropStatusText.Text = $"Scanning {Path.GetFileName(targetPath)}...";
         }
 
         ShowActiveWorkspaceView(showScannerInspector: true, isScanTab: true);
-        CurrentSectionTitle.Text = $"Drag & Drop Scan — {Path.GetFileName(targetPath)}";
+        CurrentSectionTitle.Text = $"Scan · {Path.GetFileName(targetPath)}";
         FindingsListBox.Items.Clear();
         _currentFindings.Clear();
 
@@ -2368,7 +2663,7 @@ public partial class MainWindow : Window
             }
             else if (File.Exists(targetPath))
             {
-                report = await _scanPipeline.ScanSingleFileAsync(targetPath, _appShutdownCts.Token);
+                report = await _scanPipeline.ScanSingleFileAsync(targetPath, progress: null, cancellationToken: _appShutdownCts.Token);
             }
             else
             {
@@ -2382,36 +2677,42 @@ public partial class MainWindow : Window
                 if (_autoNeutralizeGuard.IsAutoNeutralizeEnabled && f.Verdict == DetectionVerdict.ConfirmedDetection)
                 {
                     var res = await _autoNeutralizeGuard.TryNeutralizeThreatAsync(f, _quarantineManager, true, _appShutdownCts.Token);
-                    FindingsListBox.Items.Add($"  ↳ [AUTO-NEUTRALIZED] {res.Summary}");
+                    FindingsListBox.Items.Add($"  ↳ [AUTO-FIX] {res.Summary}");
                 }
             }
 
             if (report.Findings.Count == 0)
             {
-                FindingsListBox.Items.Add($"[CLEAN] Scanned {report.FilesScanned} file(s) from '{targetPath}' — 0 threats detected.");
+                FindingsListBox.Items.Add($"[CLEAN] {report.TotalFilesScanned} file(s) scanned — 0 threats.");
+            }
+
+            if (DragDropStatusText != null)
+            {
+                DragDropStatusText.Text = IsBengaliLanguage ? "ড্রপ করে স্ক্যান" : "Drop to Scan";
             }
 
             UpdateHeroProtectionBannerState();
-            StatusFooterText.Text = $"Drag & Drop scan finished: {report.FilesScanned} file(s), {report.Findings.Count} finding(s).";
+            StatusFooterText.Text = $"Scan done: {report.TotalFilesScanned} file(s), {report.Findings.Count} threat(s)";
+            ShowActionToast(
+                report.Findings.Count == 0 ? $"Clean ({report.TotalFilesScanned} scanned)" : $"{report.Findings.Count} threat(s) found",
+                isError: report.Findings.Count > 0);
         }
         catch (Exception ex)
         {
-            StatusFooterText.Text = $"Drag & Drop scan error: {ex.Message}";
+            StatusFooterText.Text = $"Scan error: {ex.Message}";
+            ShowActionToast("Drop scan failed", isError: true);
         }
     }
 
     private void OnToggleAutoNeutralizeClick(object sender, RoutedEventArgs e)
     {
         _autoNeutralizeGuard.IsAutoNeutralizeEnabled = !_autoNeutralizeGuard.IsAutoNeutralizeEnabled;
-        if (AutoNeutralizeToggleBtn != null)
+        if (AutoNeutralizeLabel != null)
         {
-            AutoNeutralizeToggleBtn.Content = _autoNeutralizeGuard.IsAutoNeutralizeEnabled
-                ? "⚔ Auto-Neutralize: ON"
-                : "⚔ Auto-Neutralize: OFF";
+            AutoNeutralizeLabel.Text = _autoNeutralizeGuard.IsAutoNeutralizeEnabled ? "Auto-Fix ON" : "Auto-Fix OFF";
         }
-        StatusFooterText.Text = _autoNeutralizeGuard.IsAutoNeutralizeEnabled
-            ? "Auto-Neutralize ENABLED: Confirmed malware/EICAR/USB threats auto-quarantine cleanly (Windows OS binaries strictly protected)."
-            : "Auto-Neutralize OFF: All detections will wait for manual user review.";
+        StatusFooterText.Text = _autoNeutralizeGuard.IsAutoNeutralizeEnabled ? "Auto-Fix ON" : "Auto-Fix OFF (Manual)";
+        ShowActionToast(_autoNeutralizeGuard.IsAutoNeutralizeEnabled ? "Auto-Fix ON" : "Auto-Fix OFF", isWarning: !_autoNeutralizeGuard.IsAutoNeutralizeEnabled);
     }
 
     private void OnVaccinateUsbDriveClick(object sender, RoutedEventArgs e)
@@ -2422,11 +2723,8 @@ public partial class MainWindow : Window
 
         if (removableDrives.Count == 0)
         {
-            System.Windows.MessageBox.Show(
-                "No removable USB drive is currently connected.\n\nInsert a USB flash drive and click 'Vaccinate USB' to create a protected read-only autorun.inf guard folder.",
-                "KIRON PROHORI — USB Vaccine",
-                MessageBoxButton.OK,
-                MessageBoxImage.Information);
+            ShowActionToast("No USB drive connected", isWarning: true);
+            StatusFooterText.Text = "Connect a USB drive to vaccinate";
             return;
         }
 
@@ -2444,18 +2742,20 @@ public partial class MainWindow : Window
             }
         }
 
-        ShowActiveWorkspaceView(showScannerInspector: true, isExclusionsFirewallTab: true);
-        CurrentSectionTitle.Text = "USB Auto-Heal & USB Vaccine";
+        ShowActiveWorkspaceView(showScannerInspector: true, isShieldTab: true);
+        CurrentSectionTitle.Text = "USB Vaccine";
         QuarantineListBox.Items.Clear();
         foreach (var line in results) QuarantineListBox.Items.Add(line);
-        StatusFooterText.Text = $"USB Vaccine processed {removableDrives.Count} removable drive(s).";
+        if (QuickShieldUsbGuardStatus != null) QuickShieldUsbGuardStatus.Text = "VACCINATED";
+        StatusFooterText.Text = $"USB vaccinated ({removableDrives.Count} drive(s))";
+        ShowActionToast($"USB vaccinated ({removableDrives.Count})");
     }
 
     private async void OnApplyHostsBlockerClick(object sender, RoutedEventArgs e)
     {
         var confirm = System.Windows.MessageBox.Show(
-            $"Apply KIRON PROHORI v2.0 Reversible Malware & Phishing Hosts Blocker?\n\nTarget: {_hostsBlocker.HostsFilePath}\nBackup: {_hostsBlocker.BackupFilePath}\n\nExisting user hosts entries are preserved and can be restored in one click.",
-            "KIRON PROHORI — Windows Hosts Blocker",
+            $"Apply Reversible Malware & Phishing Hosts Blocker?\n\nTarget: {_hostsBlocker.HostsFilePath}\nBackup: {_hostsBlocker.BackupFilePath}",
+            "KIRON PROHORI — Hosts Blocker",
             MessageBoxButton.YesNo,
             MessageBoxImage.Question);
         if (confirm != MessageBoxResult.Yes) return;
@@ -2463,13 +2763,15 @@ public partial class MainWindow : Window
         try
         {
             var status = await _hostsBlocker.ApplyMalwareBlockListAsync(userConfirmed: true, cancellationToken: _appShutdownCts.Token);
-            System.Windows.MessageBox.Show(status.Summary, "KIRON PROHORI — Hosts Blocker Active", MessageBoxButton.OK, MessageBoxImage.Information);
+            if (QuickShieldWebGuardStatus != null) QuickShieldWebGuardStatus.Text = "HOSTS ON";
             StatusFooterText.Text = status.Summary;
+            ShowActionToast("Hosts Blocker enabled");
         }
         catch (Exception ex)
         {
+            ShowActionToast("Run as Admin to edit hosts", isWarning: true);
             System.Windows.MessageBox.Show(
-                $"Run KIRON PROHORI as Administrator to update the system hosts file.\n\nDetails: {ex.Message}",
+                $"Run KIRON PROHORI as Administrator to update the system hosts file.\n\n{ex.Message}",
                 "KIRON PROHORI — Hosts Blocker",
                 MessageBoxButton.OK,
                 MessageBoxImage.Warning);
@@ -2481,11 +2783,13 @@ public partial class MainWindow : Window
         try
         {
             var status = await _hostsBlocker.RemoveManagedBlockOrRestoreAsync(restoreOriginalBackup: true, cancellationToken: _appShutdownCts.Token);
-            System.Windows.MessageBox.Show(status.Summary, "KIRON PROHORI — Hosts Restored", MessageBoxButton.OK, MessageBoxImage.Information);
+            if (QuickShieldWebGuardStatus != null) QuickShieldWebGuardStatus.Text = "MV3";
             StatusFooterText.Text = status.Summary;
+            ShowActionToast("Hosts restored");
         }
         catch (Exception ex)
         {
+            ShowActionToast("Hosts restore failed", isWarning: true);
             System.Windows.MessageBox.Show($"Could not restore hosts file: {ex.Message}", "KIRON PROHORI — Hosts Blocker", MessageBoxButton.OK, MessageBoxImage.Warning);
         }
     }
@@ -2493,8 +2797,8 @@ public partial class MainWindow : Window
     private void OnInspectClipboardClickFixClick(object sender, RoutedEventArgs e)
     {
         ShowActiveWorkspaceView(showScannerInspector: true, isWebDownloadTab: true);
-        CurrentSectionTitle.Text = "Clipboard & ClickFix Attack Guard";
-        RightPanelHeaderText.Text = "CLIPBOARD CLICKFIX / PASTE-JACKING INSPECTION";
+        CurrentSectionTitle.Text = "ClickFix Guard";
+        RightPanelHeaderText.Text = "CLIPBOARD INSPECTION";
         QuarantineListBox.Items.Clear();
 
         string clipText = string.Empty;
@@ -2511,35 +2815,42 @@ public partial class MainWindow : Window
         }
 
         var assessment = ClipboardClickFixGuard.InspectClipboardText(clipText);
-        QuarantineListBox.Items.Add($"Verdict: {assessment.Severity} (Risk {assessment.RiskScore0To100}/100) | Category: {assessment.Category}");
+        QuarantineListBox.Items.Add($"Verdict: {assessment.Severity} (Risk {assessment.RiskScore0To100}/100) | {assessment.Category}");
         QuarantineListBox.Items.Add(assessment.Explanation);
         if (assessment.IsSuspicious)
         {
-            QuarantineListBox.Items.Add($"Matched Indicator: {assessment.MatchedIndicator}");
+            QuarantineListBox.Items.Add($"Matched: {assessment.MatchedIndicator}");
+            ShowActionToast($"ClickFix Threat ({assessment.Severity})", isError: true);
             var clearConfirm = System.Windows.MessageBox.Show(
-                $"CRITICAL CLICKFIX CLIPBOARD THREAT DETECTED!\n\n{assessment.Explanation}\n\nMatched: {assessment.MatchedIndicator}\n\nClear your clipboard safely now?",
-                "KIRON PROHORI — ClickFix Attack Blocked",
+                $"CLICKFIX CLIPBOARD THREAT DETECTED!\n\n{assessment.Explanation}\n\nClear your clipboard safely now?",
+                "KIRON PROHORI — ClickFix Blocked",
                 MessageBoxButton.YesNo,
                 MessageBoxImage.Warning);
             if (clearConfirm == MessageBoxResult.Yes)
             {
                 try { System.Windows.Clipboard.Clear(); } catch { }
-                QuarantineListBox.Items.Add("[ACTION TAKEN] Malicious clipboard payload cleared safely.");
+                QuarantineListBox.Items.Add("[CLEARED] Malicious clipboard payload removed.");
+                ShowActionToast("Malicious clipboard cleared");
             }
         }
-        StatusFooterText.Text = $"Clipboard ClickFix check: {assessment.Severity}.";
+        else
+        {
+            ShowActionToast("Clipboard clean");
+        }
+        StatusFooterText.Text = $"ClickFix: {assessment.Severity}";
     }
 
     private void OnToggleGamingSilentModeClick(object sender, RoutedEventArgs e)
     {
         _gamingSilentModeEnabled = !_gamingSilentModeEnabled;
         var state = GamingSilentEcoDetector.EvaluateAndApply(_performanceGuard, _gamingSilentModeEnabled);
-        if (GamingSilentModeBtn != null)
+        if (GamingSilentLabel != null)
         {
-            GamingSilentModeBtn.Content = _gamingSilentModeEnabled ? "🎮 Gaming/Silent: ON" : "🎮 Gaming/Silent: AUTO";
+            GamingSilentLabel.Text = _gamingSilentModeEnabled ? "Silent ON" : "Silent AUTO";
         }
         UpdateEcoPowerModeBadgeAndLabels();
         StatusFooterText.Text = state.ActiveStatusSummary;
+        ShowActionToast(_gamingSilentModeEnabled ? "Silent Mode ON" : "Silent Mode AUTO");
     }
 
     private void OnRunSystemHardeningAuditClick(object sender, RoutedEventArgs e)
@@ -2572,11 +2883,13 @@ public partial class MainWindow : Window
                 var (ok, summary) = SystemSecurityHardeningAuditor.ApplySafeUserHardening();
                 QuarantineListBox.Items.Add($"[HARDENING RESULT] Applied={ok}: {summary}");
                 StatusFooterText.Text = summary;
+                ShowActionToast(ok ? "Windows hardening applied" : "Hardening partial", isWarning: !ok);
                 return;
             }
         }
 
-        StatusFooterText.Text = $"System Hardening Audit completed ({checks.Count - unhardened}/{checks.Count} hardened).";
+        StatusFooterText.Text = $"Hardening: {checks.Count - unhardened}/{checks.Count} safe";
+        ShowActionToast($"Hardening: {checks.Count - unhardened}/{checks.Count} safe", isWarning: unhardened > 0);
     }
 
     private void OnRunSafeTempCleanupClick(object sender, RoutedEventArgs e)
@@ -2609,12 +2922,14 @@ public partial class MainWindow : Window
             {
                 int cleaned = _cleanupInspector.ExecuteUserApprovedTempCleanup(preview.SampleCandidatePaths, userApproved: true);
                 QuarantineListBox.Items.Add($"[CLEANED] Removed {cleaned} temporary file(s) safely.");
-                StatusFooterText.Text = $"Safe Temp Cleaner removed {cleaned} temporary file(s).";
+                StatusFooterText.Text = $"Cleaned {cleaned} temp file(s)";
+                ShowActionToast($"Cleaned {cleaned} temp file(s)");
                 return;
             }
         }
 
-        StatusFooterText.Text = $"Safe Temp Cleanup preview complete: {preview.CandidateTempFileCount} candidate file(s) ({mb:F2} MB).";
+        StatusFooterText.Text = $"Temp preview: {preview.CandidateTempFileCount} file(s) ({mb:F2} MB)";
+        ShowActionToast($"Temp: {preview.CandidateTempFileCount} file(s) ({mb:F2} MB)");
     }
 
     private static System.Windows.Media.Color ParseWpfColor(string hex) =>

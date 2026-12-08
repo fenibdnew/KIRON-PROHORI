@@ -33,9 +33,12 @@ jobs:
         run: |
           test -f docs/website/index.html
           test -f docs/website/app.js
+          test -f docs/website/robots.txt
+          test -f docs/website/sitemap.xml
+          test -f docs/website/llms.txt
           test -f docs/website/assets/kp-logo.svg
           touch docs/website/.nojekyll
-          echo "Verified official GitHub Pages website files in docs/website/"
+          echo "Verified official GitHub Pages website & SEO/GEO files in docs/website/"
 
       - name: Upload GitHub Pages Artifact
         uses: actions/upload-pages-artifact@v3

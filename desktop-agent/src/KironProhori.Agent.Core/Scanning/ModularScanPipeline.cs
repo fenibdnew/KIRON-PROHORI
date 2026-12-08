@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
@@ -62,6 +63,13 @@ public sealed class ModularScanPipeline
 
     public IReadOnlyList<EngineDescriptor> GetEngineStatuses() =>
         _engines.Select(e => e.GetDescriptor()).ToList();
+
+    /// <summary>
+    /// Returns the active registered engine of type T (e.g., Sha256HashEngine or YaraStyleRuleEngine)
+    /// for verified in-memory threat definition hot-reloading.
+    /// </summary>
+    public T? GetEngine<T>() where T : class, IScanEngine =>
+        _engines.OfType<T>().FirstOrDefault();
 
     public void PauseActiveScan() => _performanceGuard.PauseScan();
     public void ResumeActiveScan() => _performanceGuard.ResumeScan();
@@ -234,12 +242,21 @@ public sealed class ModularScanPipeline
     }
 
     /// <summary>
-    /// Scans a single file across all active engines while respecting KIRON exclusions and performance guards.
+    /// Scans a single file strictly off the UI thread (Task.Run + ThreadPriority.BelowNormal) across all active engines
+    /// using bounded 64 KB streaming buffers while respecting KIRON exclusions and performance guards.
     /// </summary>
-    public async Task<ScanReport> ScanSingleFileAsync(
+    public Task<ScanReport> ScanSingleFileAsync(
         string filePath,
         IProgress<ScanProgressUpdate>? progress = null,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default) =>
+        PerformanceProtectionGuard.RunBelowNormalBackgroundAsync(
+            () => ScanSingleFileCoreAsync(filePath, progress, cancellationToken),
+            cancellationToken);
+
+    private async Task<ScanReport> ScanSingleFileCoreAsync(
+        string filePath,
+        IProgress<ScanProgressUpdate>? progress,
+        CancellationToken cancellationToken)
     {
         var startedAt = DateTimeOffset.UtcNow;
         var sw = Stopwatch.StartNew();
@@ -351,18 +368,29 @@ public sealed class ModularScanPipeline
     }
 
     /// <summary>
-    /// Scans one or more directories (Quick Scan, Custom Folder Scan, USB Drive Scan, or Full Scan).
+    /// Scans one or more directories strictly off the UI thread (Task.Run + ThreadPriority.BelowNormal)
+    /// using 64 KB streaming buffers, controlled parallelism (Math.Max(1, Environment.ProcessorCount / 2)),
+    /// and automatic fullscreen/high-CPU throttling so Windows never hangs or lags.
     /// </summary>
-    public async Task<ScanReport> ScanDirectoriesAsync(
+    public Task<ScanReport> ScanDirectoriesAsync(
         ScanType scanType,
         IEnumerable<string> rootDirectories,
         IProgress<ScanProgressUpdate>? progress = null,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default) =>
+        PerformanceProtectionGuard.RunBelowNormalBackgroundAsync(
+            () => ScanDirectoriesCoreAsync(scanType, rootDirectories, progress, cancellationToken),
+            cancellationToken);
+
+    private async Task<ScanReport> ScanDirectoriesCoreAsync(
+        ScanType scanType,
+        IEnumerable<string> rootDirectories,
+        IProgress<ScanProgressUpdate>? progress,
+        CancellationToken cancellationToken)
     {
         var startedAt = DateTimeOffset.UtcNow;
         var sw = Stopwatch.StartNew();
-        var findings = new List<ScanFinding>();
-        var warnings = new List<string>();
+        var findingsBag = new ConcurrentBag<ScanFinding>();
+        var warningsBag = new ConcurrentBag<string>();
         int filesScanned = 0;
         long bytesScanned = 0;
         int skippedPermissions = 0;
@@ -376,6 +404,7 @@ public sealed class ModularScanPipeline
         PerformanceProtectionGuard.TrySetBackgroundLowPriority(true);
         try
         {
+            var candidateFiles = new List<string>();
             var pendingDirs = new Stack<string>(roots);
 
             while (pendingDirs.Count > 0)
@@ -387,14 +416,14 @@ public sealed class ModularScanPipeline
 
                 if (_exclusionManager.IsPathExcluded(currentDir))
                 {
-                    skippedExclusions++;
+                    Interlocked.Increment(ref skippedExclusions);
                     continue;
                 }
 
                 if (!Directory.Exists(currentDir))
                 {
-                    skippedPermissions++;
-                    warnings.Add($"Directory not found or inaccessible: '{currentDir}'");
+                    Interlocked.Increment(ref skippedPermissions);
+                    warningsBag.Add($"Directory not found or inaccessible: '{currentDir}'");
                     continue;
                 }
 
@@ -409,7 +438,7 @@ public sealed class ModularScanPipeline
                 }
                 catch (UnauthorizedAccessException)
                 {
-                    skippedPermissions++;
+                    Interlocked.Increment(ref skippedPermissions);
                     continue;
                 }
 
@@ -423,116 +452,152 @@ public sealed class ModularScanPipeline
                 }
                 catch (UnauthorizedAccessException)
                 {
-                    skippedPermissions++;
+                    Interlocked.Increment(ref skippedPermissions);
                 }
                 catch (IOException)
                 {
-                    skippedPermissions++;
+                    Interlocked.Increment(ref skippedPermissions);
                 }
 
-                IEnumerable<string> filesInDir;
                 try
                 {
-                    filesInDir = Directory.EnumerateFiles(currentDir);
-                }
-                catch (UnauthorizedAccessException)
-                {
-                    skippedPermissions++;
-                    continue;
-                }
-                catch (IOException)
-                {
-                    skippedPermissions++;
-                    continue;
-                }
-
-                foreach (string filePath in filesInDir)
-                {
-                    cancellationToken.ThrowIfCancellationRequested();
-                    await _performanceGuard.WaitForPauseAndThrottleAsync(cancellationToken).ConfigureAwait(false);
-
-                    if (_exclusionManager.IsPathExcluded(filePath))
+                    foreach (string filePath in Directory.EnumerateFiles(currentDir))
                     {
-                        skippedExclusions++;
-                        continue;
-                    }
-
-                    try
-                    {
-                        var fileInfo = new FileInfo(filePath);
-                        if (!fileInfo.Exists || (fileInfo.Attributes & FileAttributes.ReparsePoint) != 0)
-                        {
-                            continue;
-                        }
-
-                        if (_performanceGuard.CanSkipUnchangedCleanFile(fileInfo))
-                        {
-                            skippedUnchanged++;
-                            continue;
-                        }
-
-                        if (fileInfo.Length > _maxSingleFileBytes)
-                        {
-                            warnings.Add($"Skipped oversized file (> {_maxSingleFileBytes / (1024 * 1024)} MB): '{filePath}'");
-                            continue;
-                        }
-
-                        string sha256 = await Sha256HashEngine.ComputeFileSha256Async(filePath, cancellationToken).ConfigureAwait(false);
-                        filesScanned++;
-                        bytesScanned += fileInfo.Length;
-                        int fileFindingsCount = 0;
-
-                        foreach (var engine in _engines)
-                        {
-                            cancellationToken.ThrowIfCancellationRequested();
-                            var rawFinding = await engine.ScanFileAsync(filePath, sha256, fileInfo.Length, cancellationToken).ConfigureAwait(false);
-                            if (rawFinding != null)
-                            {
-                                var classified = ClassifyFindingVerdict(rawFinding);
-                                findings.Add(classified);
-                                fileFindingsCount++;
-                                _notificationManager.TryNotifyDetection(classified);
-                            }
-                        }
-
-                        if (fileFindingsCount == 0)
-                        {
-                            _performanceGuard.RecordCleanFile(fileInfo);
-                        }
-
-                        progress?.Report(new ScanProgressUpdate(
-                            scanType,
-                            filePath,
-                            filesScanned,
-                            findings.Count,
-                            skippedPermissions,
-                            bytesScanned,
-                            sw.Elapsed.TotalSeconds,
-                            _performanceGuard.IsPaused,
-                            skippedUnchanged,
-                            skippedExclusions));
-
-                        // For QuickScan, cap total files inspected across Downloads, Desktop, Startup, and %TEMP% at 250 files so it completes briskly while streaming real live progress
-                        if (scanType == ScanType.QuickScan && filesScanned >= 250)
+                        candidateFiles.Add(filePath);
+                        if (scanType == ScanType.QuickScan && candidateFiles.Count >= 250)
                         {
                             pendingDirs.Clear();
                             break;
                         }
                     }
-                    catch (OperationCanceledException)
-                    {
-                        throw;
-                    }
-                    catch (UnauthorizedAccessException)
-                    {
-                        skippedPermissions++;
-                    }
-                    catch (IOException)
-                    {
-                        skippedPermissions++;
-                    }
+                }
+                catch (UnauthorizedAccessException)
+                {
+                    Interlocked.Increment(ref skippedPermissions);
+                }
+                catch (IOException)
+                {
+                    Interlocked.Increment(ref skippedPermissions);
                 }
             }
+
+            int maxParallelism = _performanceGuard.ComputeEffectiveParallelism();
+            var parallelOptions = new ParallelOptions
+            {
+                MaxDegreeOfParallelism = maxParallelism,
+                CancellationToken = cancellationToken
+            };
+
+            await Parallel.ForEachAsync(candidateFiles, parallelOptions, async (filePath, ct) =>
+            {
+                ct.ThrowIfCancellationRequested();
+
+                ThreadPriority prevPriority = ThreadPriority.Normal;
+                bool lowered = false;
+                try
+                {
+                    prevPriority = Thread.CurrentThread.Priority;
+                    if (prevPriority != ThreadPriority.BelowNormal)
+                    {
+                        Thread.CurrentThread.Priority = ThreadPriority.BelowNormal;
+                        lowered = true;
+                    }
+                }
+                catch
+                {
+                    // Ignore restricted thread priority adjustments
+                }
+
+                try
+                {
+                    await _performanceGuard.WaitForPauseAndThrottleAsync(ct).ConfigureAwait(false);
+
+                    if (_exclusionManager.IsPathExcluded(filePath))
+                    {
+                        Interlocked.Increment(ref skippedExclusions);
+                        return;
+                    }
+
+                    var fileInfo = new FileInfo(filePath);
+                    if (!fileInfo.Exists || (fileInfo.Attributes & FileAttributes.ReparsePoint) != 0)
+                    {
+                        return;
+                    }
+
+                    if (_performanceGuard.CanSkipUnchangedCleanFile(fileInfo))
+                    {
+                        Interlocked.Increment(ref skippedUnchanged);
+                        return;
+                    }
+
+                    if (fileInfo.Length > _maxSingleFileBytes)
+                    {
+                        warningsBag.Add($"Skipped oversized file (> {_maxSingleFileBytes / (1024 * 1024)} MB): '{filePath}'");
+                        return;
+                    }
+
+                    string sha256 = await Sha256HashEngine.ComputeFileSha256Async(filePath, ct).ConfigureAwait(false);
+                    int currentScanned = Interlocked.Increment(ref filesScanned);
+                    long currentBytes = Interlocked.Add(ref bytesScanned, fileInfo.Length);
+                    int fileFindingsCount = 0;
+
+                    foreach (var engine in _engines)
+                    {
+                        ct.ThrowIfCancellationRequested();
+                        var rawFinding = await engine.ScanFileAsync(filePath, sha256, fileInfo.Length, ct).ConfigureAwait(false);
+                        if (rawFinding != null)
+                        {
+                            var classified = ClassifyFindingVerdict(rawFinding);
+                            findingsBag.Add(classified);
+                            fileFindingsCount++;
+                            _notificationManager.TryNotifyDetection(classified);
+                        }
+                    }
+
+                    if (fileFindingsCount == 0)
+                    {
+                        _performanceGuard.RecordCleanFile(fileInfo);
+                    }
+
+                    progress?.Report(new ScanProgressUpdate(
+                        scanType,
+                        filePath,
+                        currentScanned,
+                        findingsBag.Count,
+                        Volatile.Read(ref skippedPermissions),
+                        currentBytes,
+                        sw.Elapsed.TotalSeconds,
+                        _performanceGuard.IsPaused,
+                        Volatile.Read(ref skippedUnchanged),
+                        Volatile.Read(ref skippedExclusions)));
+                }
+                catch (OperationCanceledException)
+                {
+                    throw;
+                }
+                catch (UnauthorizedAccessException)
+                {
+                    Interlocked.Increment(ref skippedPermissions);
+                }
+                catch (IOException)
+                {
+                    Interlocked.Increment(ref skippedPermissions);
+                }
+                finally
+                {
+                    if (lowered)
+                    {
+                        try
+                        {
+                            Thread.CurrentThread.Priority = prevPriority;
+                        }
+                        catch
+                        {
+                            // Ignore priority restoration error
+                        }
+                    }
+                }
+            }).ConfigureAwait(false);
 
             if (skippedPermissions > 0 && status == "COMPLETED")
             {
@@ -542,7 +607,7 @@ public sealed class ModularScanPipeline
         catch (OperationCanceledException)
         {
             status = "CANCELLED_BY_USER";
-            warnings.Add($"Scan cancelled by user after inspecting {filesScanned} file(s).");
+            warningsBag.Add($"Scan cancelled by user after inspecting {Volatile.Read(ref filesScanned)} file(s).");
         }
         finally
         {
@@ -550,6 +615,9 @@ public sealed class ModularScanPipeline
         }
 
         sw.Stop();
+        var findings = findingsBag.OrderByDescending(f => f.DetectedAtUtc).ToList();
+        var warnings = warningsBag.ToList();
+
         return BuildReport(
             scanType,
             targetScope,

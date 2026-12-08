@@ -1,8 +1,9 @@
 =============================================================================
-KIRON PROHORI — Windows Security & Antivirus V1.0 (User & Installation Guide)
+KIRON PROHORI v2.0.0 — Modern Antivirus & Internet Security Suite (User Guide)
 =============================================================================
-Developer & Publisher : ARIFUZZAMAN KIRON
-Target OS             : Windows 10 x64 (Build 19041+) & Windows 11 x64
+Developer & Publisher : ARIFUZZAMAN (Kiron)
+License               : MIT License · 100% Free ($0) · Zero Ads · Zero Sign-Up
+Target OS             : Windows 10 (x64 & x86, Build 19041+) & Windows 11 (x64)
 Privacy Policy        : NO TELEMETRY BY DEFAULT · Zero Automatic File Uploads
 =============================================================================
 

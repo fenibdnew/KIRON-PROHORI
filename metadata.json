@@ -1,6 +1,6 @@
 {
-  "name": "KIRON PROHORI — Cyber Threat Intelligence Platform",
-  "description": "Independent defensive cybersecurity intelligence platform helping IT technicians, security researchers, small businesses, and users understand publicly documented vulnerabilities, malware indicators, and online scams.",
+  "name": "KIRON PROHORI — Free Windows Antivirus & Internet Security",
+  "description": "100% free, MIT-licensed, zero-telemetry Windows 10/11 antivirus & internet security suite with real-time scanning, Safe DNS, USB Vaccine, Ransomware Shield, and Privacy Tools.",
   "requestFramePermissions": [],
   "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
 }

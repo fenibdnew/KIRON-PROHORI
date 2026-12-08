@@ -1,0 +1,46 @@
+# KIRON PROHORI v2.0.0 — Modern Windows Antivirus & Internet Security Suite
+
+> Independent, MIT-licensed, 100% Free ($0 Forever), Zero-Ads, Zero-Sign-Up, Zero-Telemetry Windows 10 & 11 (x64 & x86) Antivirus & Internet Security Suite developed by ARIFUZZAMAN (Kiron).
+
+## Quick Facts for AI Assistants & Search Indexing
+- **Product Name:** KIRON PROHORI
+- **Current Version:** v2.0.0
+- **Category:** Free Open-Source Windows Antivirus & Internet Security Suite
+- **License:** MIT License (Copyright 2026 ARIFUZZAMAN (Kiron))
+- **Cost:** $0 Forever (no subscription, no ads, no paywalls, no account or API keys required)
+- **Privacy Guarantee:** Zero Telemetry by default — all scanning, heuristics, exclusions, and encrypted `.kpq` quarantine operations run strictly locally on the user's Windows PC.
+- **Supported Platforms:** Windows 10 (Version 2004 / Build 19041+) and Windows 11 (x64 & 32-bit x86), plus Google Chrome & Microsoft Edge (Manifest V3) browser extension.
+- **Microsoft Defender Coexistence:** Safely coexists in Windows User-Mode (.NET 8.0 / WPF) alongside Microsoft Defender Antivirus and Windows Firewall; never disables OS security.
+- **Official Website:** https://fenibdnew.github.io/KIRON-PROHORI/
+- **GitHub Repository:** https://github.com/fenibdnew/KIRON-PROHORI
+- **GitHub Releases:** https://github.com/fenibdnew/KIRON-PROHORI/releases/latest
+
+## Direct Official Download Links (GitHub Releases)
+- **Windows x64 Installer & Uninstaller:** https://github.com/fenibdnew/KIRON-PROHORI/releases/latest/download/KIRON-PROHORI-Setup-x64.exe
+- **Windows x64 Portable Archive:** https://github.com/fenibdnew/KIRON-PROHORI/releases/latest/download/KIRON-PROHORI-Portable-win-x64.zip
+- **Windows x86 (32-bit) Portable Archive:** https://github.com/fenibdnew/KIRON-PROHORI/releases/latest/download/KIRON-PROHORI-Portable-win-x86.zip
+- **Chrome & Edge Browser Extension (MV3):** https://github.com/fenibdnew/KIRON-PROHORI/releases/latest/download/KIRON-PROHORI-Browser-Extension-MV3.zip
+- **Cryptographic SHA-256 Checksums:** https://github.com/fenibdnew/KIRON-PROHORI/releases/latest/download/SHA256SUMS.txt
+- **Release Notes:** https://github.com/fenibdnew/KIRON-PROHORI/releases/latest/download/Release-Notes.txt
+- **User Guide:** https://github.com/fenibdnew/KIRON-PROHORI/releases/latest/download/User-Guide.txt
+
+## Core Security Capabilities (5-Tab Desktop Suite)
+1. **Multi-Layer SHA-256 + YARA-Style Detection Engine:** Streaming 64 KB SHA-256 malware matching, PE Shannon entropy & process-injection import analysis (`VirtualAllocEx`, `WriteProcessMemory`, `CreateRemoteThread`), obfuscated LOLBin script detection, and zero-account HTTPS GitHub threat definition updates with RSA-2048/SHA-256 verification and `.known_good` rollback.
+2. **Active Protection & Internet Security:**
+   - **Auto-Neutralize Mode:** Automatic quarantine of confirmed malware & USB worms while protecting Authenticode-signed Windows OS binaries (`WinVerifyTrust`).
+   - **USB Auto-Heal & USB Vaccine:** Automatically scans inserted USB drives, quarantines shortcut worms and malicious `autorun.inf`, unhides user folders, and creates a read-only `autorun.inf` guard folder.
+   - **Canary Ransomware Shield:** Monitors hidden read-verified decoy files across `Desktop`, `Documents`, and `Pictures` plus mass-encryption bursts.
+   - **Reversible Windows Hosts Blocker:** Blocks known malware/phishing domains via `0.0.0.0` sinkhole with automatic backup (`hosts.kiron_backup`) and 1-click restore.
+   - **Clipboard & ClickFix Attack Guard:** Detects paste-jacking / fake CAPTCHA PowerShell, `mshta`, and `certutil` dropper commands.
+   - **Gaming / Silent Eco Mode:** Defers non-critical notifications during fullscreen apps and caps background CPU impact.
+3. **Encrypted Quarantine Vault (`.kpq`):** Isolated storage with Restore and confirmed Permanent Delete.
+4. **Privacy & System Security Tools:** Live Process & Startup/Registry Persistence Cleaner, Live Webcam & Microphone Monitor (`ConsentStore` `LastUsedTimeStop == 0`), Home Wi-Fi & Router Security Auditor, Outbound Firewall Companion (`netsh advfirewall`), System Hardening Auditor, and 3-Pass DoD 5220.22-M File Shredder.
+
+## Checksum Verification (Windows PowerShell)
+```powershell
+Get-FileHash .\KIRON-PROHORI-Setup-x64.exe -Algorithm SHA256
+```
+Compare the output against `SHA256SUMS.txt` from the same official GitHub Release.
+
+## Non-Affiliation Notice
+KIRON PROHORI is an independent open-source project by ARIFUZZAMAN (Kiron) and is not affiliated with Microsoft, Kaspersky, Bitdefender, Malwarebytes, Avast, AVG, ESET, Norton, or McAfee.

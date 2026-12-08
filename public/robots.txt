@@ -1,0 +1,30 @@
+# KIRON PROHORI — Official Download Portal Robots Policy
+# Open indexing for search engines and AI search/answer assistants (GEO/AEO)
+
+User-agent: *
+Allow: /
+
+User-agent: Googlebot
+Allow: /
+
+User-agent: Bingbot
+Allow: /
+
+User-agent: OAI-SearchBot
+Allow: /
+
+User-agent: GPTBot
+Allow: /
+
+User-agent: ClaudeBot
+Allow: /
+
+User-agent: PerplexityBot
+Allow: /
+
+User-agent: Google-Extended
+Allow: /
+
+Sitemap: https://fenibdnew.github.io/KIRON-PROHORI/sitemap.xml
+# AI-readable concise product summary:
+# https://fenibdnew.github.io/KIRON-PROHORI/llms.txt

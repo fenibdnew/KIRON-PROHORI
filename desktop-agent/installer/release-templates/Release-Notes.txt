@@ -26,22 +26,26 @@ Secure File Shredder — while remaining 100% Free ($0) with Zero Telemetry.
 - KIRON-PROHORI-Browser-Extension-MV3.zip (Chrome & Microsoft Edge Manifest V3 Extension)
 - SHA256SUMS.txt (Cryptographic SHA-256 checksum manifest for all release artifacts)
 
-A. Multi-Layer Threat Detection & Zero-Account Updater (KironProhori.Agent.Core)
+A. Zero-Lag Multi-Layer Detection & 30-Minute Silent ETag Auto-Updater (KironProhori.Agent.Core)
+   - Zero-Lag Anti-Hang Engine: off-UI-thread Task.Run scans at ThreadPriority.BelowNormal,
+     64 KB streaming buffers, half-core concurrency, and automatic fullscreen/high-CPU throttling
    - Streaming 64 KB FIPS 180-4 SHA-256 Malware Hash Matcher + EICAR verification
    - Built-In YARA-Style Multi-Rule Heuristic Engine (PE Shannon entropy + injection APIs,
      obfuscated LOLBin droppers, infostealer clusters, USB .lnk & autorun.inf worms)
-   - Zero-account GitHub HTTPS threat definition updater with RSA-2048/SHA-256
-     verification and automatic .known_good rollback on invalid rulesets
+   - Live Silent Auto-Updater checking GitHub threat definitions & releases/latest every 30 min
+     via HTTP ETag (If-None-Match / 304 Not Modified), applying SHA-256 verified rules in memory
+     with instant offline fallback and clean update alerts
 
 B. Active Protection & Canary Ransomware Shield (KironProhori.Service.exe)
    - Background FileSystemWatcher monitoring Downloads, %TEMP%, Desktop, Startup & USB
    - Canary Trap deploying hidden read-verified .kp_canary_guard.txt decoy files across
      protected user folders + mass-modification burst & ransom-note detection
 
-C. Malwarebytes-Grade Process Guard, Persistence Cleaner & Network/Privacy Tools
-   - Authenticode Digital Signature Verifier (WinVerifyTrust) protecting signed OS binaries
+C. Malwarebytes-Grade Process Guard, Startup Impact, Safe DNS & Privacy Tools
+   - Authenticode Digital Signature Verifier (WinVerifyTrust) protecting signed Windows OS binaries
+   - One-Click Reversible Safe DNS Guard (Cloudflare 1.1.1.2 / Quad9 9.9.9.9 / Automatic DHCP)
+   - Lightweight Startup Impact Guard & Persistence Cleaner (High/Medium/Low boot impact + JSON backup)
    - Live Running Process Guard (unsigned %TEMP%/%APPDATA%, Office/Browser -> LOLBin)
-   - Persistence & Hijack Cleaner (HKCU/HKLM Run/RunOnce, Startup, Scheduled Tasks + JSON backup)
    - Strengthened Anti-Phishing URL Guard & Double-Extension Blocker (.pdf.exe, .jpg.scr, .doc.vbs, .zip.lnk)
    - Live Outbound TCP Process Mapper + Windows Firewall Outbound Block Companion (netsh)
    - Home Wi-Fi & Router Auditor (Default Gateway, ARP LAN devices, risky ports 21/23/445/3389)

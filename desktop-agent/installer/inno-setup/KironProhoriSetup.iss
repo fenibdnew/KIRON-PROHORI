@@ -1,7 +1,7 @@
 ; =============================================================================
-; KIRON PROHORI V1.0 — Inno Setup Production Windows x64 Installer Script
+; KIRON PROHORI v2.0.0 — Inno Setup Production Windows x64 Installer Script
 ; Output Binary: KIRON-PROHORI-Setup-x64.exe
-; Developer & Publisher: ARIFUZZAMAN KIRON
+; Developer & Publisher: ARIFUZZAMAN (Kiron)
 ; Target OS: Windows 10 x64 (Build 19041+) / Windows 11 x64
 ; =============================================================================
 ; Security & Coexistence Guarantees:
