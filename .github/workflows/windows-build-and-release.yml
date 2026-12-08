@@ -32,7 +32,7 @@ permissions:
 env:
   DOTNET_VERSION: '8.0.x'
   NODE_VERSION: '22.x'
-  PRODUCT_VERSION: '1.0.0'
+  PRODUCT_VERSION: '2.0.0'
 
 jobs:
   # ===========================================================================
@@ -217,12 +217,12 @@ jobs:
           if-no-files-found: error
           retention-days: 30
 
-      - name: Publish GitHub Release (Developer / Beta / Stable V1.0)
+      - name: Publish GitHub Release (v2.0.0 Developer / Beta / Stable)
         if: ${{ github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v') || (github.event_name == 'workflow_dispatch' && github.event.inputs.publish_github_release == 'true') }}
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: ${{ startsWith(github.ref, 'refs/tags/v') && github.ref_name || format('v1.0.0-{0}-{1}', steps.channel_gate.outputs.channel, github.run_number) }}
-          name: "KIRON PROHORI V1.0 (${{ steps.channel_gate.outputs.channel }}) — Windows 10 (x86/x64) & Windows 11 (x64)"
+          tag_name: ${{ startsWith(github.ref, 'refs/tags/v') && github.ref_name || format('v2.0.0-{0}-{1}', steps.channel_gate.outputs.channel, github.run_number) }}
+          name: "KIRON PROHORI v2.0.0 (${{ steps.channel_gate.outputs.channel }}) — Modern Antivirus & Internet Security Suite (Windows x64 & x86)"
           prerelease: ${{ steps.channel_gate.outputs.channel != 'STABLE_V1_0' }}
           body_path: release-assets/Release-Notes.txt
           files: |

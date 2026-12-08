@@ -166,7 +166,41 @@ public sealed class PrivacyProtectionMonitor
             HonestUserModeDisclosure: LimitationDisclosure
         );
     }
+
+    /// <summary>
+    /// v2.0.0 — Returns applications currently accessing the webcam or microphone right now
+    /// (Windows CapabilityAccessManager ConsentStore LastUsedTimeStart &gt; 0 and LastUsedTimeStop == 0).
+    /// </summary>
+    public IReadOnlyList<ActiveHardwarePrivacyAlert> GetActiveWebcamAndMicAlerts(CameraMicPrivacySnapshot? snapshotOverride = null)
+    {
+        var snap = snapshotOverride ?? GetPrivacySnapshot();
+        var alerts = new List<ActiveHardwarePrivacyAlert>();
+
+        foreach (var entry in snap.ApplicationPermissions)
+        {
+            if (!entry.IsCurrentlyActive) continue;
+            alerts.Add(new ActiveHardwarePrivacyAlert(
+                DeviceCategory: entry.DeviceCategory,
+                ApplicationId: entry.ApplicationId,
+                AlertSeverity: "HIGH",
+                AlertMessage: $"{entry.DeviceCategory} is currently IN USE by '{entry.ApplicationId}' (Consent: {entry.ConsentValue}).",
+                SourceRegistryPath: entry.SourceRegistryPath,
+                DetectedAtUtc: snap.CapturedAtUtc
+            ));
+        }
+
+        return alerts;
+    }
 }
+
+public sealed record ActiveHardwarePrivacyAlert(
+    string DeviceCategory,
+    string ApplicationId,
+    string AlertSeverity,
+    string AlertMessage,
+    string SourceRegistryPath,
+    DateTimeOffset DetectedAtUtc
+);
 
 public sealed record PrivacyDashboardSummaryReport(
     bool TelemetryCollectedByDefault,

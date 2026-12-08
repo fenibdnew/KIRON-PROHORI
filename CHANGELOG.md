@@ -2,6 +2,28 @@
 
 All notable changes to **KIRON PROHORI** are documented in this file.
 
+## [2.0.0] — 2026-12-08 (MIT License — ARIFUZZAMAN (Kiron))
+
+### Added & Upgraded
+- **Multi-Layer Real Threat Detection Engine (`YaraStyleRuleEngine.cs` & `SecureUpdateManager.cs`)**:
+  - Built-in pure-.NET 8 YARA-style multi-rule byte/string/regex & PE Shannon entropy engine detecting packed high-entropy unsigned PE binaries with suspicious injection APIs (`VirtualAllocEx`, `WriteProcessMemory`, `CreateRemoteThread`, `NtUnmapViewOfSection`), obfuscated LOLBin script droppers (`powershell -enc`, `mshta`, `wscript`, `certutil`, `.vbs`, `.js`, `.bat`, `.hta`), infostealer credential clusters, and USB `.lnk`/`autorun.inf` worms.
+  - Zero-account GitHub raw/release JSON threat definition updater with HTTPS host enforcement, RSA-2048/SHA-256 verification, and automatic `.known_good` rollback on malformed rulesets.
+- **Active Protection & Canary Ransomware Shield (`RansomwareShieldMonitor.cs` & `KironProhori.Agent.Service`)**:
+  - Real User-Mode Canary Trap deploying hidden read-verified `.kp_canary_guard.txt` decoy files across protected folders (`Desktop`, `Documents`, `Pictures`) with live tamper/deletion alerts and background service integrity verification.
+- **Malwarebytes-Grade Cleanup, Process Guard & Persistence Auditor (`AdvancedCleanupAndNetworkTools.cs`)**:
+  - `AuthenticodeSignatureVerifier` (`WinVerifyTrust` P/Invoke + X.509 certificate verification) guaranteeing critical/signed Microsoft Windows OS binaries can never be terminated or quarantined.
+  - `LiveRunningProcessGuard` detecting unsigned `%TEMP%`/`%APPDATA%` processes, suspicious command lines, and Office/Browser → Script Interpreter parent-child anomalies with safe Terminate & Quarantine.
+  - `WindowsPersistenceAuditor` inspecting `HKCU`/`HKLM` Run & RunOnce keys, Startup folders, and Scheduled Tasks with risk scoring and automatic local JSON backup before disabling.
+- **Full Internet Security, Firewall Companion & Privacy Guard**:
+  - Strengthened offline phishing/scam heuristics (punycode `xn--`, high-abuse TLDs + credential-harvest URL patterns) and explicit risky double-extension download blocking (`.pdf.exe`, `.jpg.scr`, `.doc.vbs`, `.zip.lnk`).
+  - `ProcessNetworkConnectionMapper` mapping live outbound TCP connections to owning processes (`GetExtendedTcpTable` / `IPGlobalProperties`) with one-click Windows Firewall outbound block (`netsh advfirewall`).
+  - `HomeWifiAndRouterAuditor` detecting default gateway IP, parsing ARP LAN devices, and probing risky exposed ports (FTP 21, Telnet 23, SMB 445, RDP 3389) with remediation advice.
+  - Enhanced `PrivacyProtectionMonitor` live webcam/microphone active consumer alerts (`LastUsedTimeStop == 0`).
+  - Real **3-Pass DoD 5220.22-M Secure File Shredder** (`0x00` -> `0xFF` -> CSPRNG random bytes -> truncate & delete) blocking protected Windows OS paths.
+- **Flagship Modern WPF Desktop UI & Release Automation**:
+  - Added sleek left navigation rail, live Protection Score (0–100), real-time RAM/Eco gauge, Canary Trap status indicator, dual themes (Obsidian Cyber Dark & Light Minimal Glass), bilingual EN/বাংলা switching, and MIT License attribution.
+  - Expanded automated xUnit suite to **38 tests** (`Test01`–`Test38`) covering every v2.0.0 engine and safety invariant.
+
 ## [1.0.0] — 2026-11-24
 
 ### Added

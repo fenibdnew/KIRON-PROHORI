@@ -1867,6 +1867,333 @@ Verify SHA-256 in SHA256SUMS.txt
         }
     }
 
+    // =========================================================================
+    // 33. v2.0.0 MULTI-LAYER YARA-STYLE RULE ENGINE (PE ENTROPY + INJECTION APIS,
+    //     LOLBIN OBFUSCATED SCRIPTS, USB WORMS) & ZERO-ACCOUNT GITHUB UPDATER
+    // =========================================================================
+    [Fact]
+    public async Task Test33_V2MultiLayerYaraStyleEngine_PeEntropyInjection_LolBinScripts_UsbWorms_And_GitHubDefinitionUpdaterRollback()
+    {
+        var tempRoot = Path.Combine(Path.GetTempPath(), $"kp_test33_{Guid.NewGuid():N}");
+        Directory.CreateDirectory(tempRoot);
+
+        try
+        {
+            var yaraEngine = new YaraStyleRuleEngine();
+            Assert.Equal(EngineStatus.Ready, yaraEngine.GetDescriptor().Status);
+
+            // 1. Packed High-Entropy PE binary with suspicious process-injection APIs
+            string packedPePath = Path.Combine(tempRoot, "packed_injector.exe");
+            byte[] peBytes = new byte[4096];
+            new Random(2026).NextBytes(peBytes);
+            peBytes[0] = 0x4D; // 'M'
+            peBytes[1] = 0x5A; // 'Z'
+            byte[] apiMarker = Encoding.ASCII.GetBytes("VirtualAllocEx\0WriteProcessMemory\0CreateRemoteThread\0");
+            Array.Copy(apiMarker, 0, peBytes, 128, apiMarker.Length);
+            await File.WriteAllBytesAsync(packedPePath, peBytes);
+
+            double entropy = YaraStyleRuleEngine.CalculateShannonEntropy(peBytes);
+            Assert.True(entropy >= 7.0, $"Expected high PE Shannon entropy >= 7.0, got {entropy}");
+            string peHash = await Sha256HashEngine.ComputeFileSha256Async(packedPePath);
+            var peFinding = await yaraEngine.ScanFileAsync(packedPePath, peHash, peBytes.Length);
+            Assert.NotNull(peFinding);
+            Assert.Equal("YaraRule.PE.PackedProcessInjection", peFinding!.DetectionName);
+
+            // 2. Obfuscated LOLBin script dropper
+            string psDropperPath = Path.Combine(tempRoot, "invoice_dropper.ps1");
+            await File.WriteAllTextAsync(psDropperPath, "powershell.exe -WindowStyle Hidden -EncodedCommand SQBFAFgAIAAoAE4AZQB3AC0ATwBiAGoAZQBjAHQAKQA=");
+            string psHash = await Sha256HashEngine.ComputeFileSha256Async(psDropperPath);
+            var psFinding = await yaraEngine.ScanFileAsync(psDropperPath, psHash, new FileInfo(psDropperPath).Length);
+            Assert.NotNull(psFinding);
+            Assert.Equal("YaraRule.Script.ObfuscatedLolBinDropper", psFinding!.DetectionName);
+
+            // 3. USB Shortcut Worm (.lnk targeting cmd.exe + autorun.inf)
+            string lnkPath = Path.Combine(tempRoot, "MyPhotos.lnk");
+            await File.WriteAllTextAsync(lnkPath, "LNK_HEADER_SIM cmd.exe /c start hidden_worm.vbs");
+            var lnkFinding = await yaraEngine.ScanFileAsync(lnkPath, await Sha256HashEngine.ComputeFileSha256Async(lnkPath), new FileInfo(lnkPath).Length);
+            Assert.NotNull(lnkFinding);
+            Assert.Equal("YaraRule.UsbWorm.SuspiciousShortcutTarget", lnkFinding!.DetectionName);
+
+            // 4. Zero-Account GitHub Threat Definition Updater (RSA-2048 + SHA-256 + Automatic Rollback on malformed JSON)
+            var updater = new SecureUpdateManager(Path.Combine(tempRoot, "Updates"));
+            string targetRulesFile = Path.Combine(tempRoot, "threat-definitions.json");
+            await File.WriteAllTextAsync(targetRulesFile, "{\"BundleVersion\":\"1.0.0\",\"MalwareSha256Hashes\":[],\"CustomYaraRules\":[]}");
+
+            using var rsa = System.Security.Cryptography.RSA.Create(2048);
+            var validBundle = new GitHubThreatDefinitionBundle(
+                BundleVersion: "2.0.1",
+                MalwareSha256Hashes: new[] { Sha256HashEngine.OfficialEicarSha256 },
+                CustomYaraRules: new[]
+                {
+                    new YaraStyleCustomRule("RULE-V2-01", "YaraRule.Custom.TestStealer", ThreatSeverity.High, new[] { "KP_V2_CUSTOM_MARKER" }, "Dynamic rule test")
+                });
+            byte[] bundleBytes = JsonSerializer.SerializeToUtf8Bytes(validBundle);
+            string bundleSha = Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(bundleBytes)).ToLowerInvariant();
+            string bundleSig = SecureUpdateManager.SignPayloadRsa2048Sha256(bundleBytes, rsa);
+
+            string manifestJson = JsonSerializer.Serialize(new GitHubThreatDefinitionManifest(
+                SchemaVersion: "2.0",
+                ManifestVersion: "2.0.1",
+                ReleasedAtUtc: DateTimeOffset.UtcNow,
+                PublisherIdentity: SecureUpdateManager.TrustedPublisherIdentity,
+                DownloadUrl: "https://raw.githubusercontent.com/fenibdnew/KIRON-PROHORI/main/definitions/v2.0.1.json",
+                RulesPayloadSha256: bundleSha,
+                Rsa2048SignatureBase64: bundleSig));
+
+            var (applyRec, appliedBundle) = await updater.VerifyAndApplyGitHubDefinitionBundleAsync(
+                manifestJson, bundleBytes, targetRulesFile, "2.0.0", rsa);
+            Assert.Equal("VERIFIED_AND_INSTALLED", applyRec.Status);
+            Assert.NotNull(appliedBundle);
+            Assert.Equal(1, yaraEngine.LoadCustomRules(appliedBundle!.CustomYaraRules));
+
+            // Malformed bundle JSON (even if signed) must automatically roll back to .known_good
+            byte[] badJsonBytes = Encoding.UTF8.GetBytes("{ invalid_json_payload");
+            string badSha = Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(badJsonBytes)).ToLowerInvariant();
+            string badSig = SecureUpdateManager.SignPayloadRsa2048Sha256(badJsonBytes, rsa);
+            string badManifestJson = JsonSerializer.Serialize(new GitHubThreatDefinitionManifest(
+                "2.0", "2.0.2", DateTimeOffset.UtcNow, SecureUpdateManager.TrustedPublisherIdentity,
+                "https://raw.githubusercontent.com/fenibdnew/KIRON-PROHORI/main/definitions/v2.0.2.json",
+                badSha, badSig));
+
+            var (rollbackRec, rolledBundle) = await updater.VerifyAndApplyGitHubDefinitionBundleAsync(
+                badManifestJson, badJsonBytes, targetRulesFile, "2.0.1", rsa);
+            Assert.Equal("ROLLED_BACK", rollbackRec.Status);
+            Assert.Null(rolledBundle);
+            Assert.Contains("2.0.1", await File.ReadAllTextAsync(targetRulesFile));
+        }
+        finally
+        {
+            Directory.Delete(tempRoot, recursive: true);
+        }
+    }
+
+    // =========================================================================
+    // 34. v2.0.0 CANARY RANSOMWARE SHIELD (DECOY DEPLOYMENT & TAMPER ALERT)
+    // =========================================================================
+    [Fact]
+    public void Test34_V2CanaryRansomwareShield_DeploysHiddenDecoys_DetectsTamperAndDeletion_AndCleansUp()
+    {
+        var tempRoot = Path.Combine(Path.GetTempPath(), $"kp_test34_{Guid.NewGuid():N}");
+        Directory.CreateDirectory(tempRoot);
+
+        try
+        {
+            using var shield = new RansomwareShieldMonitor();
+            var deployed = shield.DeployCanaryDecoyFiles(new[] { tempRoot });
+            Assert.Single(deployed);
+            Assert.True(File.Exists(deployed[0].CanaryFilePath));
+
+            // Clean verification yields zero alerts
+            Assert.Empty(shield.VerifyCanaryIntegrity());
+
+            // Simulate ransomware encrypting/modifying the canary decoy file
+            File.SetAttributes(deployed[0].CanaryFilePath, FileAttributes.Normal);
+            File.WriteAllText(deployed[0].CanaryFilePath, "ENCRYPTED_BY_SIMULATED_RANSOMWARE_XYZ");
+
+            var alerts = shield.VerifyCanaryIntegrity();
+            Assert.Single(alerts);
+            Assert.Equal("CANARY_DECOY_TAMPERED", alerts[0].AnomalyCategory);
+            Assert.Equal(ThreatSeverity.Critical, alerts[0].Severity);
+
+            // Cleanup removes decoy cleanly
+            shield.CleanupCanaryDecoyFiles();
+            Assert.False(File.Exists(deployed[0].CanaryFilePath));
+        }
+        finally
+        {
+            Directory.Delete(tempRoot, recursive: true);
+        }
+    }
+
+    // =========================================================================
+    // 35. v2.0.0 LIVE PROCESS GUARD, AUTHENTICODE OS SAFETY & PERSISTENCE CLEANER
+    // =========================================================================
+    [Fact]
+    public async Task Test35_V2ProcessGuard_AuthenticodeOsSafety_And_PersistenceAuditorBackupDisable()
+    {
+        var tempRoot = Path.Combine(Path.GetTempPath(), $"kp_test35_{Guid.NewGuid():N}");
+        Directory.CreateDirectory(tempRoot);
+
+        try
+        {
+            // 1. Live Process Guard flags Office -> PowerShell encoded parent-child anomaly & unsigned %TEMP% binary
+            var anomaly = LiveRunningProcessGuard.EvaluateProcessDescriptor(
+                processId: 9999,
+                processName: "powershell.exe",
+                executablePath: @"C:\Users\User\AppData\Local\Temp\dropper.exe",
+                parentProcessName: "WINWORD.EXE",
+                commandLine: "powershell.exe -w hidden -enc SQBFAFgA",
+                isSigned: false,
+                isProtectedSystem: false);
+            Assert.True(anomaly.RiskScore0To100 >= 85);
+            Assert.Equal("CRITICAL", anomaly.Severity);
+            Assert.True(anomaly.CanTerminateAndQuarantine);
+
+            // 2. Protected Windows OS processes & system paths can NEVER be terminated or quarantined
+            Assert.True(AuthenticodeSignatureVerifier.IsProtectedProcessName("lsass.exe"));
+            Assert.True(AuthenticodeSignatureVerifier.IsProtectedProcessName("MsMpEng.exe"));
+            Assert.True(AuthenticodeSignatureVerifier.IsProtectedSystemPath(@"C:\Windows\System32\svchost.exe"));
+
+            var qMgr = new QuarantineManager(Path.Combine(tempRoot, "Quarantine"));
+            await Assert.ThrowsAsync<InvalidOperationException>(async () =>
+                await LiveRunningProcessGuard.TerminateAndQuarantineProcessAsync(
+                    4, @"C:\Windows\System32\svchost.exe", qMgr, userConfirmed: true));
+
+            // 3. Persistence Auditor scores malicious startup script & creates JSON backup before disabling
+            string startupFile = Path.Combine(tempRoot, "evil_startup.vbs");
+            await File.WriteAllTextAsync(startupFile, "CreateObject(\"WScript.Shell\").Run \"powershell -enc AAAA\"");
+
+            var audited = WindowsPersistenceAuditor.EvaluatePersistenceEntry(
+                sourceType: "STARTUP_FOLDER",
+                location: tempRoot,
+                entryName: "evil_startup.vbs",
+                commandOrTarget: startupFile);
+            Assert.True(audited.RiskScore0To100 >= 35);
+            Assert.False(audited.IsProtectedMicrosoftEntry);
+
+            string backupDir = Path.Combine(tempRoot, "PersistenceBackups");
+            var (disabled, backupFilePath, _) = await WindowsPersistenceAuditor.BackupAndDisablePersistenceEntryAsync(
+                audited, backupDir, userConfirmed: true);
+            Assert.True(disabled);
+            Assert.True(File.Exists(backupFilePath));
+            Assert.False(File.Exists(startupFile));
+            Assert.True(File.Exists(startupFile + ".kp_disabled"));
+        }
+        finally
+        {
+            Directory.Delete(tempRoot, recursive: true);
+        }
+    }
+
+    // =========================================================================
+    // 36. v2.0.0 ANTI-PHISHING, DOUBLE-EXTENSION BLOCKER, FIREWALL & WI-FI AUDITOR
+    // =========================================================================
+    [Fact]
+    public async Task Test36_V2AntiPhishing_DoubleExtensionDownloads_FirewallRuleBuilder_And_HomeWifiArpAuditor()
+    {
+        var tempRoot = Path.Combine(Path.GetTempPath(), $"kp_test36_{Guid.NewGuid():N}");
+        Directory.CreateDirectory(tempRoot);
+
+        try
+        {
+            var webGuard = new NativeMessagingDownloadGuard();
+
+            // 1. Strengthened anti-phishing URL heuristics (punycode + risky TLD credential-harvesting)
+            var punyResult = webGuard.EvaluateUrl("https://xn--pypal-4ve.com/signin");
+            Assert.True(punyResult.ShouldWarnBeforeNavigation);
+            var riskyTldPhish = webGuard.EvaluateUrl("https://secure-bank-verify.xyz/login");
+            Assert.True(riskyTldPhish.ShouldWarnBeforeNavigation);
+
+            // 2. Risky double-extension download blocker (.pdf.exe, .jpg.scr, .doc.vbs, .zip.lnk)
+            Assert.True(NativeMessagingDownloadGuard.HasRiskyDoubleExtension("Invoice_2026.pdf.exe"));
+            Assert.True(NativeMessagingDownloadGuard.HasRiskyDoubleExtension("Photo.jpg.scr"));
+            Assert.True(NativeMessagingDownloadGuard.HasRiskyDoubleExtension("Contract.doc.vbs"));
+            Assert.True(NativeMessagingDownloadGuard.HasRiskyDoubleExtension("Archive.zip.lnk"));
+            Assert.False(NativeMessagingDownloadGuard.HasRiskyDoubleExtension("Quarterly_Report.pdf"));
+
+            string doubleExtFile = Path.Combine(tempRoot, "Receipt.pdf.exe");
+            await File.WriteAllTextAsync(doubleExtFile, "benign test content with deceptive double extension");
+            var dlVerdict = await webGuard.EvaluateBrowserDownloadAsync(new BrowserDownloadEventPayload(
+                DownloadId: 404,
+                DownloadUrl: "https://example.org/Receipt.pdf.exe",
+                WebsiteDomain: "example.org",
+                FileName: "Receipt.pdf.exe",
+                LocalFilePath: doubleExtFile,
+                BrowserState: "complete",
+                BrowserDangerSignal: "safe",
+                MimeType: "application/octet-stream",
+                TimestampUtc: DateTimeOffset.UtcNow));
+            Assert.Equal(DownloadScanStatus.Suspicious, dlVerdict.Status);
+            Assert.True(dlVerdict.ExecutionPrevented);
+
+            // 3. Windows Firewall outbound block rule builder (blocks unsigned exe, refuses OS system binary)
+            string testApp = Path.Combine(tempRoot, "untrusted_client.exe");
+            await File.WriteAllBytesAsync(testApp, new byte[] { 0x4D, 0x5A, 0x00, 0x00 });
+            var (exe, args, ruleName) = ProcessNetworkConnectionMapper.BuildWindowsFirewallBlockCommand(testApp);
+            Assert.Equal("netsh.exe", exe);
+            Assert.Contains("advfirewall firewall add rule", args);
+            Assert.Contains("dir=out action=block", args);
+            Assert.StartsWith("KIRON_PROHORI_BLOCK_OUT_", ruleName);
+
+            Assert.Throws<InvalidOperationException>(() =>
+                ProcessNetworkConnectionMapper.BuildWindowsFirewallBlockCommand(@"C:\Windows\System32\svchost.exe"));
+
+            // 4. Home Wi-Fi & Router ARP parser
+            string sampleArp = "Interface: 192.168.1.25 --- 0x4\n  192.168.1.1           aa-bb-cc-dd-ee-01     dynamic\n  192.168.1.42          11-22-33-44-55-66     dynamic\n  192.168.1.255         ff-ff-ff-ff-ff-ff     static\n";
+            var devices = HomeWifiAndRouterAuditor.ParseArpTableOutput(sampleArp);
+            Assert.Equal(2, devices.Count);
+            Assert.Equal("192.168.1.1", devices[0].IpAddress);
+        }
+        finally
+        {
+            Directory.Delete(tempRoot, recursive: true);
+        }
+    }
+
+    // =========================================================================
+    // 37. v2.0.0 LIVE WEBCAM & MICROPHONE PRIVACY MONITOR (LastUsedTimeStop == 0)
+    // =========================================================================
+    [Fact]
+    public void Test37_V2LiveWebcamAndMicrophoneMonitor_ReportsActiveHardwareConsumers()
+    {
+        var privacyMonitor = new PrivacyProtectionMonitor();
+        var simulatedSnapshot = new CameraMicPrivacySnapshot(
+            CameraMonitoringState: SuiteFeatureState.Enabled,
+            MicrophoneMonitoringState: SuiteFeatureState.Enabled,
+            GlobalCameraConsent: "Allow",
+            GlobalMicrophoneConsent: "Allow",
+            ApplicationPermissions: new[]
+            {
+                new DevicePermissionAppEntry("Webcam", @"C:\Apps\VideoCall.exe", "Allow", IsCurrentlyActive: true, @"ConsentStore\webcam\NonPackaged\VideoCall"),
+                new DevicePermissionAppEntry("Microphone", @"C:\Apps\Recorder.exe", "Allow", IsCurrentlyActive: false, @"ConsentStore\microphone\NonPackaged\Recorder"),
+                new DevicePermissionAppEntry("Microphone", @"C:\Temp\UnknownApp.exe", "Allow", IsCurrentlyActive: true, @"ConsentStore\microphone\NonPackaged\UnknownApp")
+            },
+            LimitationDisclosure: PrivacyProtectionMonitor.LimitationDisclosure,
+            CapturedAtUtc: DateTimeOffset.UtcNow);
+
+        var alerts = privacyMonitor.GetActiveWebcamAndMicAlerts(simulatedSnapshot);
+        Assert.Equal(2, alerts.Count);
+        Assert.Contains(alerts, a => a.DeviceCategory == "Webcam" && a.ApplicationId.Contains("VideoCall.exe"));
+        Assert.Contains(alerts, a => a.DeviceCategory == "Microphone" && a.ApplicationId.Contains("UnknownApp.exe"));
+    }
+
+    // =========================================================================
+    // 38. v2.0.0 REAL 3-PASS DoD 5220.22-M SECURE FILE SHREDDER
+    // =========================================================================
+    [Fact]
+    public async Task Test38_V2SecureFileShredder_Executes3PassDodOverwrite_BlocksOsPaths_AndRequiresConfirmation()
+    {
+        var tempRoot = Path.Combine(Path.GetTempPath(), $"kp_test38_{Guid.NewGuid():N}");
+        Directory.CreateDirectory(tempRoot);
+
+        try
+        {
+            string secretFile = Path.Combine(tempRoot, "confidential_keys.txt");
+            await File.WriteAllTextAsync(secretFile, new string('S', 4096));
+
+            // Must refuse without explicit user confirmation
+            await Assert.ThrowsAsync<InvalidOperationException>(async () =>
+                await SecureFileShredder.ShredFile3PassDodAsync(secretFile, userConfirmed: false));
+            Assert.True(File.Exists(secretFile));
+
+            // Must refuse protected Windows OS paths even with user confirmation
+            await Assert.ThrowsAsync<InvalidOperationException>(async () =>
+                await SecureFileShredder.ShredFile3PassDodAsync(@"C:\Windows\System32\kernel32.dll", userConfirmed: true));
+
+            // Executes genuine 3-pass DoD 5220.22-M overwrite and permanently deletes file
+            var result = await SecureFileShredder.ShredFile3PassDodAsync(secretFile, userConfirmed: true);
+            Assert.Equal(3, result.PassesCompleted);
+            Assert.Equal(4096, result.OriginalBytesOverwritten);
+            Assert.True(result.DeletedPermanently);
+            Assert.False(File.Exists(secretFile));
+            Assert.Contains("DoD 5220.22-M", result.StandardApplied);
+        }
+        finally
+        {
+            Directory.Delete(tempRoot, recursive: true);
+        }
+    }
+
     private sealed class SynchronousProgress : IProgress<ScanProgressUpdate>
     {
         private readonly List<ScanProgressUpdate> _sink;

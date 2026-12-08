@@ -7,11 +7,11 @@
     <Nullable>enable</Nullable>
     <AssemblyName>KironProhori.Service</AssemblyName>
     <RootNamespace>KironProhori.Agent.Service</RootNamespace>
-    <Version>1.0.0</Version>
-    <Authors>ARIFUZZAMAN KIRON</Authors>
+    <Version>2.0.0</Version>
+    <Authors>ARIFUZZAMAN (Kiron)</Authors>
     <Company>KIRON PROHORI Independent Security</Company>
-    <Product>KIRON PROHORI Windows Security Background Service</Product>
-    <Description>Privacy-first Windows 10/11 x64 background security service for local real-time user-mode file monitoring, scheduled scanning, and cryptographic update verification. Coexists safely with Microsoft Defender and Windows Firewall.</Description>
+    <Product>KIRON PROHORI v2.0.0 Windows Security Background Service</Product>
+    <Description>MIT-licensed, privacy-first Windows 10/11 (x64/x86) background security service for real-time file monitoring, Canary Ransomware Shield, scheduled scanning, and cryptographic update verification. Coexists safely with Microsoft Defender and Windows Firewall.</Description>
   </PropertyGroup>
 
   <ItemGroup>

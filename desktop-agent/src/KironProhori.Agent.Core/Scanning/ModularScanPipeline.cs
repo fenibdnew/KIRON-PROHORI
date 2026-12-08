@@ -49,6 +49,7 @@ public sealed class ModularScanPipeline
         {
             _engines.Add(new Sha256HashEngine());
             _engines.Add(new HeuristicSuspiciousFileEngine());
+            _engines.Add(new YaraStyleRuleEngine());
             _engines.Add(new ClamAvExternalEngine());
             _engines.Add(new YaraExternalEngine());
         }

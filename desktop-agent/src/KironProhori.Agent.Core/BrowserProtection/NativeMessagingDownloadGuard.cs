@@ -262,13 +262,34 @@ public sealed class NativeMessagingDownloadGuard
             );
         }
 
-        // Heuristic pre-navigation warning for punycode IDN homograph, brand-impersonation phishing, or deceptive login-verify subdomains
+        // Heuristic pre-navigation warning for punycode IDN homograph, brand-impersonation phishing, suspicious high-abuse TLDs + credential keywords, or deceptive login-verify subdomains
+        bool hasSuspiciousAbuseTld =
+            host.EndsWith(".xyz", StringComparison.OrdinalIgnoreCase) ||
+            host.EndsWith(".top", StringComparison.OrdinalIgnoreCase) ||
+            host.EndsWith(".tk", StringComparison.OrdinalIgnoreCase) ||
+            host.EndsWith(".ml", StringComparison.OrdinalIgnoreCase) ||
+            host.EndsWith(".ga", StringComparison.OrdinalIgnoreCase) ||
+            host.EndsWith(".cf", StringComparison.OrdinalIgnoreCase) ||
+            host.EndsWith(".click", StringComparison.OrdinalIgnoreCase) ||
+            host.EndsWith(".zip", StringComparison.OrdinalIgnoreCase) ||
+            host.EndsWith(".mov", StringComparison.OrdinalIgnoreCase);
+
+        bool hasCredentialHarvestPattern =
+            rawUrl.Contains("login", StringComparison.OrdinalIgnoreCase) ||
+            rawUrl.Contains("verify", StringComparison.OrdinalIgnoreCase) ||
+            rawUrl.Contains("signin", StringComparison.OrdinalIgnoreCase) ||
+            rawUrl.Contains("account-update", StringComparison.OrdinalIgnoreCase) ||
+            rawUrl.Contains("wallet-connect", StringComparison.OrdinalIgnoreCase) ||
+            rawUrl.Contains("banking-secure", StringComparison.OrdinalIgnoreCase) ||
+            rawUrl.Contains("password-reset", StringComparison.OrdinalIgnoreCase);
+
         bool suspiciousPunycodeOrPhishLookalike =
             host.Contains("xn--", StringComparison.OrdinalIgnoreCase) ||
             host.Contains("bkash-bonus", StringComparison.OrdinalIgnoreCase) ||
             host.Contains("nagad-reward", StringComparison.OrdinalIgnoreCase) ||
             host.Contains("microsoft-security-verify", StringComparison.OrdinalIgnoreCase) ||
             host.Contains("paypal-account-unlock", StringComparison.OrdinalIgnoreCase) ||
+            (hasSuspiciousAbuseTld && hasCredentialHarvestPattern) ||
             (host.Contains("login-verify", StringComparison.OrdinalIgnoreCase) && host.EndsWith(".invalid", StringComparison.OrdinalIgnoreCase));
 
         if (suspiciousPunycodeOrPhishLookalike)
@@ -280,8 +301,8 @@ public sealed class NativeMessagingDownloadGuard
                 ShouldWarnBeforeNavigation: true,
                 IsTemporarilyAllowlisted: false,
                 Category: "SUSPICIOUS_LOOKALIKE_HOST",
-                BlockReason: "Suspicious IDN punycode, brand-impersonation, or credential-verification hostname pattern detected. Proceed with caution.",
-                ThreatSourceAttribution: "KIRON PROHORI Heuristic URL Guard",
+                BlockReason: "Suspicious IDN punycode, high-abuse TLD credential-harvesting URL, or brand-impersonation hostname pattern detected. Proceed with caution.",
+                ThreatSourceAttribution: "KIRON PROHORI v2.0 Heuristic URL & Anti-Phishing Guard",
                 MatchedRuleId: null,
                 EvaluatedAtUtc: now
             );
@@ -470,9 +491,10 @@ public sealed class NativeMessagingDownloadGuard
             return lockedResult;
         }
 
-        // Also check URL reputation & PE header mismatch
+        // Also check URL reputation, risky double-extension spoofing (.pdf.exe, .jpg.scr, .doc.vbs, .zip.lnk), & PE header mismatch
         var urlEval = EvaluateUrl(payload.DownloadUrl);
         bool hasPeHeaderInNonExe = await CheckHiddenPeHeaderMismatchAsync(payload.LocalFilePath, cancellationToken);
+        bool hasRiskyDoubleExt = HasRiskyDoubleExtension(payload.FileName) || HasRiskyDoubleExtension(Path.GetFileName(payload.LocalFilePath));
 
         var confirmedFinding = scanReport.Findings.FirstOrDefault(f => f.Verdict == DetectionVerdict.ConfirmedDetection);
         var suspiciousFinding = scanReport.Findings.FirstOrDefault(f => f.Verdict == DetectionVerdict.Suspicious);
@@ -516,12 +538,14 @@ public sealed class NativeMessagingDownloadGuard
             return maliciousResult;
         }
 
-        if (suspiciousFinding is not null || urlEval.ShouldBlock || hasPeHeaderInNonExe ||
+        if (suspiciousFinding is not null || urlEval.ShouldBlock || hasPeHeaderInNonExe || hasRiskyDoubleExt ||
             (!string.Equals(payload.BrowserDangerSignal, "safe", StringComparison.OrdinalIgnoreCase) &&
              !string.IsNullOrWhiteSpace(payload.BrowserDangerSignal)))
         {
             string threatTitle = suspiciousFinding?.DetectionName
-                ?? (hasPeHeaderInNonExe
+                ?? (hasRiskyDoubleExt
+                    ? "Heuristic.DoubleExtensionMasqueradeDownload"
+                    : hasPeHeaderInNonExe
                     ? "Heuristic.HiddenExecutableHeaderMismatch"
                     : urlEval.ShouldBlock
                     ? $"SuspiciousDownloadFrom.{urlEval.Category}"
@@ -667,6 +691,31 @@ public sealed class NativeMessagingDownloadGuard
             totalRead += read;
         }
         return totalRead;
+    }
+
+    /// <summary>
+    /// v2.0.0 — Detects deceptive double-extension masquerade downloads such as .pdf.exe, .jpg.scr, .doc.vbs, .zip.lnk, .png.hta.
+    /// </summary>
+    public static bool HasRiskyDoubleExtension(string? fileName)
+    {
+        if (string.IsNullOrWhiteSpace(fileName)) return false;
+        string lower = fileName.Trim().ToLowerInvariant();
+        string[] decoyFirstExts = { ".pdf", ".doc", ".docx", ".xls", ".xlsx", ".ppt", ".pptx", ".jpg", ".jpeg", ".png", ".gif", ".txt", ".zip", ".rar", ".mp4", ".mp3" };
+        string[] dangerousFinalExts = { ".exe", ".scr", ".vbs", ".vbe", ".js", ".jse", ".bat", ".cmd", ".hta", ".lnk", ".pif", ".com", ".ps1", ".wsf", ".msi" };
+
+        foreach (string finalExt in dangerousFinalExts)
+        {
+            if (!lower.EndsWith(finalExt, StringComparison.Ordinal)) continue;
+            string withoutFinal = lower[..^finalExt.Length];
+            foreach (string decoyExt in decoyFirstExts)
+            {
+                if (withoutFinal.EndsWith(decoyExt, StringComparison.Ordinal))
+                {
+                    return true;
+                }
+            }
+        }
+        return false;
     }
 
     private static async Task<bool> CheckHiddenPeHeaderMismatchAsync(string filePath, CancellationToken cancellationToken)

@@ -308,4 +308,145 @@ public sealed class SecureUpdateManager
                 : $"UP_TO_DATE: Installed version {currentInstalledVersion} matches latest verified release."
         );
     }
+
+    private static readonly HashSet<string> AllowedGitHubManifestHosts = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "raw.githubusercontent.com",
+        "github.com",
+        "objects.githubusercontent.com"
+    };
+
+    /// <summary>
+    /// v2.0.0 — Zero-Account GitHub Threat Definition Updater.
+    /// Fetches a threat definition JSON manifest strictly over HTTPS from verified GitHub hosts
+    /// with zero API keys, zero sign-up, and zero telemetry headers.
+    /// </summary>
+    public static async Task<string> FetchGitHubThreatManifestJsonAsync(
+        string manifestHttpsUrl,
+        CancellationToken cancellationToken = default)
+    {
+        if (!Uri.TryCreate(manifestHttpsUrl, UriKind.Absolute, out var uri) ||
+            !uri.Scheme.Equals(Uri.UriSchemeHttps, StringComparison.OrdinalIgnoreCase) ||
+            !AllowedGitHubManifestHosts.Contains(uri.Host))
+        {
+            throw new InvalidOperationException("UPDATE_SECURITY_VIOLATION: Threat definition manifests must use HTTPS on verified GitHub hosts only.");
+        }
+
+        using var http = new System.Net.Http.HttpClient { Timeout = TimeSpan.FromSeconds(15) };
+        http.DefaultRequestHeaders.UserAgent.ParseAdd("KironProhori-Updater/2.0.0");
+        using var response = await http.GetAsync(uri, cancellationToken).ConfigureAwait(false);
+        response.EnsureSuccessStatusCode();
+        return await response.Content.ReadAsStringAsync(cancellationToken).ConfigureAwait(false);
+    }
+
+    /// <summary>
+    /// v2.0.0 — Parses, verifies (HTTPS + Publisher + SHA-256 + optional RSA-2048 signature), and atomically applies
+    /// a zero-account GitHub threat definition bundle. Automatically rolls back to .known_good if payload JSON is invalid.
+    /// </summary>
+    public async Task<(UpdateExecutionRecord Record, GitHubThreatDefinitionBundle? AppliedBundle)> VerifyAndApplyGitHubDefinitionBundleAsync(
+        string manifestJson,
+        byte[] downloadedRulesPayloadBytes,
+        string targetRulesFilePath,
+        string currentVersion,
+        RSA? trustedRsaPublicKey = null,
+        CancellationToken cancellationToken = default)
+    {
+        var manifestDoc = JsonSerializer.Deserialize<GitHubThreatDefinitionManifest>(
+            manifestJson,
+            new JsonSerializerOptions { PropertyNameCaseInsensitive = true })
+            ?? throw new InvalidDataException("INVALID_MANIFEST_JSON: Threat definition manifest JSON could not be parsed.");
+
+        // Enforce verified GitHub HTTPS host
+        if (!Uri.TryCreate(manifestDoc.DownloadUrl, UriKind.Absolute, out var uri) ||
+            !uri.Scheme.Equals(Uri.UriSchemeHttps, StringComparison.OrdinalIgnoreCase) ||
+            !AllowedGitHubManifestHosts.Contains(uri.Host))
+        {
+            throw new InvalidOperationException("UPDATE_SECURITY_VIOLATION: Definition bundle URL must be HTTPS on a verified GitHub host.");
+        }
+
+        // Enforce RSA-2048 signature verification when a trusted public key is supplied
+        if (trustedRsaPublicKey is not null)
+        {
+            bool sigOk = VerifyRsa2048Sha256Signature(downloadedRulesPayloadBytes, manifestDoc.Rsa2048SignatureBase64, trustedRsaPublicKey);
+            if (!sigOk)
+            {
+                var rejectedRsa = new UpdateExecutionRecord(
+                    UpdateId: $"UPD-{Guid.NewGuid():N}"[..16].ToUpperInvariant(),
+                    ComponentId: "THREAT_INTELLIGENCE",
+                    PreviousVersion: currentVersion,
+                    TargetVersion: manifestDoc.ManifestVersion,
+                    Status: "REJECTED_INVALID_RSA2048_SIGNATURE",
+                    VerificationHash: Convert.ToHexString(SHA256.HashData(downloadedRulesPayloadBytes)).ToLowerInvariant(),
+                    ExecutedAtUtc: DateTimeOffset.UtcNow,
+                    Notes: "RSA-2048 SHA-256 signature verification failed for GitHub threat definition bundle."
+                );
+                await RecordHistoryAsync(rejectedRsa, cancellationToken);
+                throw new InvalidDataException("RSA2048_SIGNATURE_INVALID: Threat definition signature verification failed.");
+            }
+        }
+
+        var package = new UpdateManifestPackage(
+            ComponentId: "THREAT_INTELLIGENCE",
+            Version: manifestDoc.ManifestVersion,
+            DownloadUrl: manifestDoc.DownloadUrl,
+            ExpectedSha256: manifestDoc.RulesPayloadSha256,
+            PublisherIdentity: manifestDoc.PublisherIdentity,
+            ReleasedAtUtc: manifestDoc.ReleasedAtUtc,
+            DigitalSignatureBase64: manifestDoc.Rsa2048SignatureBase64,
+            ReleaseChannel: "STABLE_V2_0"
+        );
+
+        var installRecord = await VerifyAndApplyUpdateAsync(
+            package,
+            downloadedRulesPayloadBytes,
+            targetRulesFilePath,
+            currentVersion,
+            cancellationToken).ConfigureAwait(false);
+
+        // Post-install structural validation with automatic rollback if the rules JSON is malformed
+        try
+        {
+            var bundle = JsonSerializer.Deserialize<GitHubThreatDefinitionBundle>(
+                downloadedRulesPayloadBytes,
+                new JsonSerializerOptions { PropertyNameCaseInsensitive = true });
+
+            if (bundle is null || string.IsNullOrWhiteSpace(bundle.BundleVersion))
+            {
+                throw new InvalidDataException("Definition bundle missing BundleVersion.");
+            }
+
+            return (installRecord, bundle);
+        }
+        catch (Exception)
+        {
+            if (File.Exists(targetRulesFilePath + ".known_good"))
+            {
+                var rolledBack = await RollbackToPreviousVersionAsync(
+                    "THREAT_INTELLIGENCE",
+                    targetRulesFilePath,
+                    manifestDoc.ManifestVersion,
+                    currentVersion,
+                    cancellationToken).ConfigureAwait(false);
+                return (rolledBack, null);
+            }
+            throw;
+        }
+    }
 }
+
+public sealed record GitHubThreatDefinitionManifest(
+    string SchemaVersion,
+    string ManifestVersion,
+    DateTimeOffset ReleasedAtUtc,
+    string PublisherIdentity,
+    string DownloadUrl,
+    string RulesPayloadSha256,
+    string Rsa2048SignatureBase64
+);
+
+public sealed record GitHubThreatDefinitionBundle(
+    string BundleVersion,
+    IReadOnlyList<string> MalwareSha256Hashes,
+    IReadOnlyList<KironProhori.Agent.Core.Scanning.YaraStyleCustomRule> CustomYaraRules
+);
+

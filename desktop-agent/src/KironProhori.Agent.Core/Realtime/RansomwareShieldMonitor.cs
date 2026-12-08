@@ -51,15 +51,20 @@ public sealed class RansomwareShieldMonitor : IDisposable
         "KP_HARMLESS_RANSOM_NOTE_SIM"
     };
 
+    public const string CanaryDecoyFileName = ".kp_canary_guard.txt";
+    private const string CanaryDecoyHeader = "KIRON_PROHORI_CANARY_TRAP_V2|DO_NOT_MODIFY|INTEGRITY_TOKEN=";
+
     private readonly SmartNotificationManager _notificationManager;
     private readonly List<string> _protectedFolders = new();
     private readonly List<FileSystemWatcher> _watchers = new();
     private readonly List<RansomwareProtectionEvent> _eventHistory = new();
     private readonly ConcurrentQueue<DateTimeOffset> _recentModificationTimestamps = new();
+    private readonly ConcurrentDictionary<string, CanaryDecoyRecord> _deployedCanaries = new(StringComparer.OrdinalIgnoreCase);
     private readonly object _lock = new();
 
     public bool IsShieldEnabled { get; private set; } = true;
     public SuiteFeatureState FeatureState => IsShieldEnabled ? SuiteFeatureState.Enabled : SuiteFeatureState.Disabled;
+    public int DeployedCanaryCount => _deployedCanaries.Count;
 
     public RansomwareShieldMonitor(SmartNotificationManager? notificationManager = null)
     {
@@ -144,6 +149,145 @@ public sealed class RansomwareShieldMonitor : IDisposable
         }
     }
 
+    public IReadOnlyList<CanaryDecoyRecord> GetDeployedCanaries() => _deployedCanaries.Values.ToList();
+
+    /// <summary>
+    /// v2.0.0 — Deploys lightweight, hidden, read-verified canary decoy files inside protected user folders.
+    /// Any encryption, modification, rename, or deletion of a canary file triggers an immediate Critical alert.
+    /// </summary>
+    public IReadOnlyList<CanaryDecoyRecord> DeployCanaryDecoyFiles(IEnumerable<string>? targetFolders = null)
+    {
+        var folders = targetFolders != null
+            ? targetFolders.Where(Directory.Exists).Distinct(StringComparer.OrdinalIgnoreCase).ToList()
+            : GetProtectedFolders().Where(Directory.Exists).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
+
+        var deployed = new List<CanaryDecoyRecord>();
+        foreach (string folder in folders)
+        {
+            try
+            {
+                string canaryPath = Path.Combine(folder, CanaryDecoyFileName);
+                string token = Guid.NewGuid().ToString("N").ToUpperInvariant();
+                string content = $"{CanaryDecoyHeader}{token}\nKIRON PROHORI User-Mode Ransomware Canary Trap File. Modifying or encrypting this decoy triggers immediate protection alerts.\n";
+                byte[] bytes = Encoding.UTF8.GetBytes(content);
+                string expectedSha256 = Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(bytes)).ToLowerInvariant();
+
+                if (File.Exists(canaryPath))
+                {
+                    File.SetAttributes(canaryPath, FileAttributes.Normal);
+                }
+                File.WriteAllBytes(canaryPath, bytes);
+                try { File.SetAttributes(canaryPath, FileAttributes.Hidden); } catch { /* Non-Windows fallback */ }
+
+                var record = new CanaryDecoyRecord(
+                    FolderPath: folder,
+                    CanaryFilePath: canaryPath,
+                    ExpectedSha256: expectedSha256,
+                    DeployedAtUtc: DateTimeOffset.UtcNow
+                );
+                _deployedCanaries[canaryPath] = record;
+                deployed.Add(record);
+            }
+            catch
+            {
+                // Skip read-only or restricted folder cleanly
+            }
+        }
+
+        return deployed;
+    }
+
+    /// <summary>
+    /// v2.0.0 — Verifies cryptographic integrity of every deployed canary decoy file.
+    /// Immediately raises a Critical RansomwareProtectionEvent if any decoy was modified, encrypted, renamed, or deleted.
+    /// </summary>
+    public IReadOnlyList<RansomwareProtectionEvent> VerifyCanaryIntegrity()
+    {
+        var alerts = new List<RansomwareProtectionEvent>();
+        if (!IsShieldEnabled) return alerts;
+
+        foreach (var kvp in _deployedCanaries)
+        {
+            var canary = kvp.Value;
+            string? tamperReason = null;
+
+            if (!File.Exists(canary.CanaryFilePath))
+            {
+                tamperReason = $"Canary decoy file '{CanaryDecoyFileName}' was deleted or renamed inside '{canary.FolderPath}'.";
+            }
+            else
+            {
+                try
+                {
+                    byte[] actualBytes = File.ReadAllBytes(canary.CanaryFilePath);
+                    string actualSha256 = Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(actualBytes)).ToLowerInvariant();
+                    if (!actualSha256.Equals(canary.ExpectedSha256, StringComparison.OrdinalIgnoreCase))
+                    {
+                        tamperReason = $"Canary decoy file '{CanaryDecoyFileName}' contents were modified/encrypted (SHA-256 mismatch) inside '{canary.FolderPath}'.";
+                    }
+                }
+                catch (Exception ex)
+                {
+                    tamperReason = $"Canary decoy file '{CanaryDecoyFileName}' became unreadable/locked ({ex.Message}).";
+                }
+            }
+
+            if (tamperReason != null)
+            {
+                var evt = RecordCriticalCanaryAlert(canary.FolderPath, canary.CanaryFilePath, tamperReason);
+                alerts.Add(evt);
+            }
+        }
+
+        return alerts;
+    }
+
+    public void CleanupCanaryDecoyFiles()
+    {
+        foreach (var kvp in _deployedCanaries)
+        {
+            try
+            {
+                if (File.Exists(kvp.Key))
+                {
+                    File.SetAttributes(kvp.Key, FileAttributes.Normal);
+                    File.Delete(kvp.Key);
+                }
+            }
+            catch
+            {
+                // Best-effort cleanup
+            }
+        }
+        _deployedCanaries.Clear();
+    }
+
+    private RansomwareProtectionEvent RecordCriticalCanaryAlert(string folderPath, string canaryFilePath, string reason)
+    {
+        var evt = new RansomwareProtectionEvent(
+            EventId: $"RWC-{Guid.NewGuid():N}"[..14].ToUpperInvariant(),
+            ProtectedFolderPath: folderPath,
+            TriggerFilePath: canaryFilePath,
+            AnomalyCategory: "CANARY_DECOY_TAMPERED",
+            ModificationCountInWindow: Math.Max(1, _recentModificationTimestamps.Count),
+            Severity: ThreatSeverity.Critical,
+            Explanation: $"RANSOMWARE CANARY TRIGGERED: {reason}",
+            WasHarmlessSimulation: false,
+            DetectedAtUtc: DateTimeOffset.UtcNow
+        );
+
+        lock (_lock)
+        {
+            _eventHistory.Insert(0, evt);
+            if (_eventHistory.Count > 200)
+            {
+                _eventHistory.RemoveAt(_eventHistory.Count - 1);
+            }
+        }
+
+        return evt;
+    }
+
     /// <summary>
     /// Starts user-mode FileSystemWatcher monitoring across all configured protected folders.
     /// </summary>
@@ -182,6 +326,13 @@ public sealed class RansomwareShieldMonitor : IDisposable
                 watcher.Changed += (_, e) => EvaluateFileActivity(folder, e.FullPath, "MODIFIED");
                 watcher.Created += (_, e) => EvaluateFileActivity(folder, e.FullPath, "CREATED");
                 watcher.Renamed += (_, e) => EvaluateFileActivity(folder, e.FullPath, "RENAMED");
+                watcher.Deleted += (_, e) =>
+                {
+                    if (_deployedCanaries.ContainsKey(e.FullPath))
+                    {
+                        RecordCriticalCanaryAlert(folder, e.FullPath, $"Canary decoy '{CanaryDecoyFileName}' deleted via live filesystem event.");
+                    }
+                };
                 _watchers.Add(watcher);
             }
             catch
@@ -217,6 +368,14 @@ public sealed class RansomwareShieldMonitor : IDisposable
         if (!IsShieldEnabled)
         {
             return null;
+        }
+
+        if (_deployedCanaries.ContainsKey(filePath))
+        {
+            return RecordCriticalCanaryAlert(
+                protectedFolderPath,
+                filePath,
+                $"Canary decoy file '{Path.GetFileName(filePath)}' triggered live '{changeKind}' event.");
         }
 
         var now = DateTimeOffset.UtcNow;
@@ -357,3 +516,10 @@ public sealed class RansomwareShieldMonitor : IDisposable
         _watchers.Clear();
     }
 }
+
+public sealed record CanaryDecoyRecord(
+    string FolderPath,
+    string CanaryFilePath,
+    string ExpectedSha256,
+    DateTimeOffset DeployedAtUtc
+);

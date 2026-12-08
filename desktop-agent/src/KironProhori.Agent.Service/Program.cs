@@ -58,6 +58,10 @@ public static class Program
                 services.AddSingleton<PerformanceProtectionGuard>();
                 services.AddSingleton<ModularScanPipeline>();
                 services.AddSingleton<RealTimeFileProtectionMonitor>();
+                services.AddSingleton<RansomwareShieldMonitor>();
+                services.AddSingleton<WindowsPersistenceAuditor>();
+                services.AddSingleton<LiveRunningProcessGuard>();
+                services.AddSingleton<HomeWifiAndRouterAuditor>();
                 services.AddSingleton<NativeMessagingDownloadGuard>();
                 services.AddSingleton<SecureUpdateManager>();
                 services.AddSingleton<ScheduledScanCoordinator>();
@@ -79,6 +83,7 @@ public sealed class KironProhoriBackgroundWorker : BackgroundService
     private readonly ILogger<KironProhoriBackgroundWorker> _logger;
     private readonly ModularScanPipeline _scanPipeline;
     private readonly RealTimeFileProtectionMonitor _realTimeMonitor;
+    private readonly RansomwareShieldMonitor _ransomwareShield;
     private readonly NativeMessagingDownloadGuard _browserGuard;
     private readonly QuarantineManager _quarantineManager;
     private readonly ExclusionManager _exclusionManager;
@@ -98,11 +103,13 @@ public sealed class KironProhoriBackgroundWorker : BackgroundService
         SecureUpdateManager updateManager,
         WindowsSecurityMonitor windowsSecurityMonitor,
         ErrorDiagnosticsManager diagnostics,
-        LocalSecurityAuditRepository? auditRepository = null)
+        LocalSecurityAuditRepository? auditRepository = null,
+        RansomwareShieldMonitor? ransomwareShield = null)
     {
         _logger = logger;
         _scanPipeline = scanPipeline;
         _realTimeMonitor = realTimeMonitor;
+        _ransomwareShield = ransomwareShield ?? new RansomwareShieldMonitor();
         _browserGuard = browserGuard;
         _quarantineManager = quarantineManager;
         _exclusionManager = exclusionManager;
@@ -133,7 +140,7 @@ public sealed class KironProhoriBackgroundWorker : BackgroundService
         DiagnosticHealthReport health = await _diagnostics.RunSelfDiagnosticAndRepairAsync(stoppingToken).ConfigureAwait(false);
         _logger.LogInformation("Startup configuration health check completed: {Status}", health.Status);
 
-        // 2. Record Phase 1 Foundation startup audit record in local database
+        // 2. Record startup audit record in local database
         await _auditRepository.AppendAuditRecordAsync(
             moduleName: "PHASE_01_FOUNDATION_SERVICE",
             eventType: "SERVICE_STARTUP",
@@ -142,23 +149,36 @@ public sealed class KironProhoriBackgroundWorker : BackgroundService
             sha256Hash: "N/A",
             disposition: ThreatLifecycleDisposition.Detected,
             engineUsed: "KironProhori.WindowsBackgroundService",
-            details: $"Arch={platformReport.OsArchitecture}; Defender={securitySnapshot.MicrosoftDefenderStatus}; ConfigHealth={health.Status}",
+            details: $"Version={AboutBrandMetadata.ProductVersion}; Arch={platformReport.OsArchitecture}; Defender={securitySnapshot.MicrosoftDefenderStatus}; ConfigHealth={health.Status}",
             cancellationToken: stoppingToken).ConfigureAwait(false);
 
-        // 3. Start User-Mode Real-Time File Protection Monitor on Downloads, Temp, and Startup folders
+        // 3. Start User-Mode Real-Time File Protection Monitor on Downloads, Temp, Desktop, and Startup folders
         _realTimeMonitor.StartMonitoring();
         _logger.LogInformation(
             "User-Mode Real-Time File Protection started across {Count} monitored directories.",
             RealTimeFileProtectionMonitor.GetDefaultWatchedDirectories().Count);
 
-        // 4. Run Local Named Pipe IPC loop for Desktop UI and Native Messaging Host status synchronization
+        // 4. Deploy Canary Ransomware Shield decoys & start protected-folder watchers
+        int protectedWatchers = _ransomwareShield.StartProtectedFolderMonitoring();
+        var deployedCanaries = _ransomwareShield.DeployCanaryDecoyFiles();
+        _logger.LogInformation(
+            "Canary Ransomware Shield active across {Watchers} folder watcher(s) with {Canaries} hidden canary decoy(s).",
+            protectedWatchers,
+            deployedCanaries.Count);
+
+        // 5. Run Local Named Pipe IPC loop for Desktop UI and Native Messaging Host status synchronization
         Task ipcTask = RunLocalNamedPipeServerLoopAsync(stoppingToken);
 
         try
         {
             while (!stoppingToken.IsCancellationRequested)
             {
-                await Task.Delay(TimeSpan.FromMinutes(5), stoppingToken).ConfigureAwait(false);
+                var canaryAlerts = _ransomwareShield.VerifyCanaryIntegrity();
+                foreach (var alert in canaryAlerts)
+                {
+                    _logger.LogWarning("CRITICAL Canary Ransomware Alert: {Explanation}", alert.Explanation);
+                }
+                await Task.Delay(TimeSpan.FromSeconds(30), stoppingToken).ConfigureAwait(false);
             }
         }
         catch (OperationCanceledException)
@@ -168,6 +188,8 @@ public sealed class KironProhoriBackgroundWorker : BackgroundService
         finally
         {
             _realTimeMonitor.StopMonitoring();
+            _ransomwareShield.CleanupCanaryDecoyFiles();
+            _ransomwareShield.Dispose();
             await ipcTask.ConfigureAwait(false);
             _logger.LogInformation("{Service} stopped cleanly.", Program.WindowsServiceName);
         }

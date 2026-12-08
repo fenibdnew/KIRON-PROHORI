@@ -75,7 +75,7 @@
                                    Margin="6,0,6,0"
                                    VerticalAlignment="Center" />
                         <TextBlock x:Name="AppSubtitleBlock"
-                                   Text="Windows Security &amp; Antivirus V1.0"
+                                   Text="Antivirus &amp; Internet Security v2.0.0"
                                    FontSize="12"
                                    FontWeight="Medium"
                                    Foreground="{DynamicResource SecondaryTextBrush}"
@@ -102,7 +102,7 @@
                                 Padding="8,2"
                                 Margin="6,0,0,0"
                                 VerticalAlignment="Center">
-                            <TextBlock Text="● AI-ERA RADAR · $0 FREE"
+                            <TextBlock Text="● MIT OPEN SOURCE · $0 FREE · ZERO TELEMETRY"
                                        FontSize="9.5"
                                        FontWeight="SemiBold"
                                        Foreground="#94A3B8" />
@@ -155,9 +155,50 @@
             </Border>
 
             <!-- ========================================================================= -->
-            <!-- ROW 1: MAIN WORKSPACE CANVAS                                              -->
+            <!-- ROW 1: FLAGSHIP LEFT NAVIGATION RAIL + MAIN WORKSPACE CANVAS              -->
             <!-- ========================================================================= -->
-            <Grid Grid.Row="1" Margin="24,18,24,14">
+            <Grid Grid.Row="1">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="204" />
+                    <ColumnDefinition Width="*" />
+                </Grid.ColumnDefinitions>
+
+                <!-- Sleek Left Navigation Rail (Dashboard, Scan Center, Real-Time & Ransomware, Internet & Network, Privacy & Tools, Quarantine Vault, Audit Reports, Settings / About) -->
+                <Border Grid.Column="0"
+                        Background="{DynamicResource TitleBarBackgroundBrush}"
+                        BorderBrush="{DynamicResource GlassBorderBrush}"
+                        BorderThickness="0,0,1,0"
+                        Padding="12,16,12,14">
+                    <DockPanel LastChildFill="True">
+                        <StackPanel DockPanel.Dock="Bottom" Margin="0,12,0,0">
+                            <Border Background="{DynamicResource GlassCardBrush}"
+                                    BorderBrush="{DynamicResource GlassBorderBrush}"
+                                    BorderThickness="1"
+                                    CornerRadius="10"
+                                    Padding="10,8">
+                                <StackPanel>
+                                    <TextBlock Text="PROTECTION SCORE" FontSize="9" FontWeight="Bold" Foreground="{DynamicResource MutedTextBrush}" />
+                                    <TextBlock x:Name="ProtectionScoreValueText" Text="98 / 100 · EXCELLENT" FontSize="12.5" FontWeight="Bold" Foreground="#10B981" Margin="0,2,0,2" />
+                                    <TextBlock x:Name="EcoResourceGaugeText" Text="RAM: ~42 MB · Eco Guard ON" FontSize="10" Foreground="{DynamicResource SecondaryTextBrush}" />
+                                </StackPanel>
+                            </Border>
+                        </StackPanel>
+
+                        <StackPanel>
+                            <TextBlock Text="SECURITY SUITE v2.0" FontSize="9.5" FontWeight="Bold" Foreground="{DynamicResource MutedTextBrush}" Margin="8,0,0,10" />
+                            <Button x:Name="RailDashboardBtn" Content="🛡  Dashboard" Click="OnNavigateOverviewClick" Style="{StaticResource ModernActionButtonStyle}" HorizontalContentAlignment="Left" Padding="11,8" Margin="0,0,0,6" />
+                            <Button x:Name="RailScanCenterBtn" Content="⚡  Scan Center" Click="OnQuickScanClick" Style="{StaticResource ModernActionButtonStyle}" HorizontalContentAlignment="Left" Padding="11,8" Margin="0,0,0,6" />
+                            <Button x:Name="RailRealtimeRansomBtn" Content="🔒  Real-Time &amp; Ransomware" Click="OnRansomwareShieldViewClick" Style="{StaticResource ModernActionButtonStyle}" HorizontalContentAlignment="Left" Padding="11,8" Margin="0,0,0,6" />
+                            <Button x:Name="RailInternetNetworkBtn" Content="🌐  Internet &amp; Network" Click="OnInternetNetworkHubClick" Style="{StaticResource ModernActionButtonStyle}" HorizontalContentAlignment="Left" Padding="11,8" Margin="0,0,0,6" />
+                            <Button x:Name="RailPrivacyToolsBtn" Content="🧰  Privacy &amp; Tools" Click="OnPrivacyToolsHubClick" Style="{StaticResource ModernActionButtonStyle}" HorizontalContentAlignment="Left" Padding="11,8" Margin="0,0,0,6" />
+                            <Button x:Name="RailQuarantineBtn" Content="📦  Quarantine Vault" Click="OnRefreshQuarantineClick" Style="{StaticResource ModernActionButtonStyle}" HorizontalContentAlignment="Left" Padding="11,8" Margin="0,0,0,6" />
+                            <Button x:Name="RailAuditReportsBtn" Content="📋  Audit Reports" Click="OnThreatHistoryClick" Style="{StaticResource ModernActionButtonStyle}" HorizontalContentAlignment="Left" Padding="11,8" Margin="0,0,0,6" />
+                            <Button x:Name="RailSettingsBtn" Content="⚙  Settings / About" Click="OnSettingsViewClick" Style="{StaticResource ModernActionButtonStyle}" HorizontalContentAlignment="Left" Padding="11,8" Margin="0,0,0,6" />
+                        </StackPanel>
+                    </DockPanel>
+                </Border>
+
+                <Grid Grid.Column="1" Margin="20,16,20,14">
 
                 <!-- ===================================================================== -->
                 <!-- VIEW 1: KASPERSKY-INSPIRED MINIMAL GLASS DASHBOARD (HERO + 4x2 TILES) -->
@@ -266,12 +307,24 @@
                                             BorderThickness="1"
                                             CornerRadius="6"
                                             Padding="9,3"
-                                            Margin="0,0,0,4">
+                                            Margin="0,0,8,4">
                                         <TextBlock x:Name="SignatureVersionText"
                                                    Text="Signature: Ready"
                                                    FontSize="10.5"
                                                    FontWeight="Medium"
                                                    Foreground="{DynamicResource DarkPillTextBrush}" />
+                                    </Border>
+                                    <Border Background="{DynamicResource DarkPillBackgroundBrush}"
+                                            BorderBrush="{DynamicResource DarkPillBorderBrush}"
+                                            BorderThickness="1"
+                                            CornerRadius="6"
+                                            Padding="9,3"
+                                            Margin="0,0,0,4">
+                                        <TextBlock x:Name="CanaryStatusPillText"
+                                                   Text="Canary Trap: Armed"
+                                                   FontSize="10.5"
+                                                   FontWeight="SemiBold"
+                                                   Foreground="{DynamicResource DarkPillAccentTextBrush}" />
                                     </Border>
                                 </WrapPanel>
 
@@ -758,24 +811,30 @@
                                     <Button x:Name="NavEmailAttachmentScanBtn" Content="📧 Email Attachment" ToolTip="Scan downloaded email attachments locally (Direct mailbox access: Planned)" Click="OnEmailAttachmentScanClick" Style="{StaticResource ModernActionButtonStyle}" Padding="12,6" FontSize="11.5" />
                                 </StackPanel>
 
-                                <!-- Web & Download Sub-Tab Switcher -->
+                                <!-- Web, Download, Live Outbound Network & Home Wi-Fi Auditor Sub-Tab Switcher -->
                                 <StackPanel x:Name="WebAndDownloadSubToolbar" Orientation="Horizontal" Visibility="Collapsed">
-                                    <Button Content="🌐 Web Guard (ON)" Click="OnWebProtectionViewClick" Style="{StaticResource PrimaryFluentCtaButtonStyle}" Padding="12,6" FontSize="11.5" Margin="0,0,6,0" />
-                                    <Button x:Name="NavDownloadProtectionBtn" Content="⬇ Download Guard" Click="OnDownloadProtectionViewClick" Style="{StaticResource ModernActionButtonStyle}" Padding="12,6" FontSize="11.5" Margin="0,0,6,0" />
-                                    <Button x:Name="NavSafeBankingBtn" Content="🏦 Safe Banking (HTTPS)" ToolTip="Verify HTTPS financial domains &amp; phishing redirects (Hardened Browser: Planned)" Click="OnSafeBankingViewClick" Style="{StaticResource ModernActionButtonStyle}" Padding="12,6" FontSize="11.5" />
+                                    <Button Content="🌐 Web Guard (ON)" Click="OnWebProtectionViewClick" Style="{StaticResource PrimaryFluentCtaButtonStyle}" Padding="11,6" FontSize="11" Margin="0,0,5,0" />
+                                    <Button x:Name="NavDownloadProtectionBtn" Content="⬇ Download Guard" Click="OnDownloadProtectionViewClick" Style="{StaticResource ModernActionButtonStyle}" Padding="11,6" FontSize="11" Margin="0,0,5,0" />
+                                    <Button x:Name="NavSafeBankingBtn" Content="🏦 Safe Banking" ToolTip="Verify HTTPS financial domains &amp; phishing redirects" Click="OnSafeBankingViewClick" Style="{StaticResource ModernActionButtonStyle}" Padding="11,6" FontSize="11" Margin="0,0,5,0" />
+                                    <Button x:Name="InspectOutboundNetworkBtn" Content="📡 Live Connections" ToolTip="Inspect active outbound TCP connections mapped to processes" Click="OnInspectOutboundNetworkClick" Style="{StaticResource ModernActionButtonStyle}" Padding="11,6" FontSize="11" Margin="0,0,5,0" />
+                                    <Button x:Name="BlockOutboundAppBtn" Content="🚫 Block Outbound App" ToolTip="Create a Windows Firewall outbound block rule for an unsigned executable" Click="OnBlockOutboundAppClick" Style="{StaticResource ModernActionButtonStyle}" Padding="11,6" FontSize="11" Margin="0,0,5,0" />
+                                    <Button x:Name="RunHomeWifiAuditBtn" Content="📶 Wi-Fi &amp; Router Audit" ToolTip="Detect default gateway, ARP LAN devices, and risky exposed ports (21/23/445/3389)" Click="OnRunHomeWifiAuditClick" Style="{StaticResource ModernActionButtonStyle}" Padding="11,6" FontSize="11" />
                                 </StackPanel>
 
-                                <!-- Exclusions, Defender, Firewall, Ransomware Shield, Privacy & Deep Rootkit Offline Scan Sub-Tab Switcher -->
-                                <StackPanel x:Name="ExclusionsAndFirewallSubToolbar" Orientation="Horizontal" Visibility="Collapsed">
-                                    <Button x:Name="AddCustomExclusionBtn" Content="➕ Add Exclusion" ToolTip="Add a trusted folder or file to KIRON PROHORI Exclusions" Click="OnAddCustomExclusionClick" Style="{StaticResource PrimaryFluentCtaButtonStyle}" Padding="12,6" FontSize="11.5" Margin="0,0,6,0" />
-                                    <Button Content="⚙ Exclusions" Click="OnExclusionsViewClick" Style="{StaticResource ModernActionButtonStyle}" Padding="12,6" FontSize="11.5" Margin="0,0,6,0" />
-                                    <Button x:Name="NavDefenderBtn" Content="🛡 Defender Status" Click="OnRefreshWindowsSecurityClick" Style="{StaticResource ModernActionButtonStyle}" Padding="12,6" FontSize="11.5" Margin="0,0,6,0" />
-                                    <Button x:Name="NavFirewallBtn" Content="🔥 Firewall" Click="OnFirewallViewClick" Style="{StaticResource ModernActionButtonStyle}" Padding="12,6" FontSize="11.5" Margin="0,0,6,0" />
-                                    <Button x:Name="NavRansomwareShieldBtn" Content="🔒 Ransomware Shield" Click="OnRansomwareShieldViewClick" Style="{StaticResource ModernActionButtonStyle}" Padding="12,6" FontSize="11.5" Margin="0,0,6,0" />
-                                    <Button x:Name="RunHarmlessRansomSimBtn" Content="🧪 Ransom Sim" ToolTip="Run harmless sandbox ransomware simulation without touching user files" Click="OnRunHarmlessRansomwareSimulationClick" Style="{StaticResource ModernActionButtonStyle}" Padding="12,6" FontSize="11.5" Margin="0,0,6,0" />
-                                    <Button x:Name="NavPrivacyProtectionBtn" Content="📷 Privacy (Cam/Mic)" Click="OnPrivacyProtectionViewClick" Style="{StaticResource ModernActionButtonStyle}" Padding="12,6" FontSize="11.5" Margin="0,0,6,0" />
-                                    <Button x:Name="LaunchDefenderOfflineRootkitBtn" Content="🧰 Defender Offline Scan" ToolTip="Launch Windows Defender Offline Scan for deep kernel/rootkit removal" Click="OnLaunchDefenderOfflineScanClick" Style="{StaticResource ModernActionButtonStyle}" Padding="12,6" FontSize="11.5" />
-                                </StackPanel>
+                                <!-- Exclusions, Defender, Firewall, Canary Ransomware Shield, Process/Persistence Guard, Privacy & 3-Pass DoD Shredder -->
+                                <WrapPanel x:Name="ExclusionsAndFirewallSubToolbar" Orientation="Horizontal" Visibility="Collapsed">
+                                    <Button x:Name="AddCustomExclusionBtn" Content="➕ Exclusion" ToolTip="Add a trusted folder or file to KIRON PROHORI Exclusions" Click="OnAddCustomExclusionClick" Style="{StaticResource PrimaryFluentCtaButtonStyle}" Padding="10,6" FontSize="11" Margin="0,0,5,4" />
+                                    <Button x:Name="NavDefenderBtn" Content="🛡 Defender" Click="OnRefreshWindowsSecurityClick" Style="{StaticResource ModernActionButtonStyle}" Padding="10,6" FontSize="11" Margin="0,0,5,4" />
+                                    <Button x:Name="NavFirewallBtn" Content="🔥 Firewall" Click="OnFirewallViewClick" Style="{StaticResource ModernActionButtonStyle}" Padding="10,6" FontSize="11" Margin="0,0,5,4" />
+                                    <Button x:Name="NavRansomwareShieldBtn" Content="🔒 Ransomware &amp; Canary" Click="OnRansomwareShieldViewClick" Style="{StaticResource ModernActionButtonStyle}" Padding="10,6" FontSize="11" Margin="0,0,5,4" />
+                                    <Button x:Name="DeployVerifyCanaryBtn" Content="🐤 Verify Canaries" ToolTip="Deploy and cryptographically verify hidden Canary Trap decoys" Click="OnDeployAndVerifyCanaryClick" Style="{StaticResource ModernActionButtonStyle}" Padding="10,6" FontSize="11" Margin="0,0,5,4" />
+                                    <Button x:Name="RunHarmlessRansomSimBtn" Content="🧪 Ransom Sim" ToolTip="Run harmless sandbox ransomware simulation without touching user files" Click="OnRunHarmlessRansomwareSimulationClick" Style="{StaticResource ModernActionButtonStyle}" Padding="10,6" FontSize="11" Margin="0,0,5,4" />
+                                    <Button x:Name="InspectLiveProcessesBtn" Content="🧠 Process Guard" ToolTip="Inspect live processes for unsigned %TEMP% binaries &amp; parent-child anomalies" Click="OnInspectLiveProcessesClick" Style="{StaticResource ModernActionButtonStyle}" Padding="10,6" FontSize="11" Margin="0,0,5,4" />
+                                    <Button x:Name="AuditPersistenceBtn" Content="🗝 Persistence Cleaner" ToolTip="Audit HKCU/HKLM Run/RunOnce, Startup folders, and Scheduled Tasks" Click="OnAuditPersistenceClick" Style="{StaticResource ModernActionButtonStyle}" Padding="10,6" FontSize="11" Margin="0,0,5,4" />
+                                    <Button x:Name="NavPrivacyProtectionBtn" Content="📷 Cam/Mic Live" Click="OnPrivacyProtectionViewClick" Style="{StaticResource ModernActionButtonStyle}" Padding="10,6" FontSize="11" Margin="0,0,5,4" />
+                                    <Button x:Name="ShredFileDodBtn" Content="🗑 3-Pass Shredder" ToolTip="Permanently shred a file using 3-pass DoD 5220.22-M overwrite (0x00 / 0xFF / CSPRNG)" Click="OnShredFileDod3PassClick" Style="{StaticResource ModernActionButtonStyle}" Padding="10,6" FontSize="11" Margin="0,0,5,4" />
+                                    <Button x:Name="LaunchDefenderOfflineRootkitBtn" Content="🧰 Defender Offline" ToolTip="Launch Windows Defender Offline Scan for deep kernel/rootkit removal" Click="OnLaunchDefenderOfflineScanClick" Style="{StaticResource ModernActionButtonStyle}" Padding="10,6" FontSize="11" Margin="0,0,0,4" />
+                                </WrapPanel>
 
                                 <!-- Dedicated Updates Action Bar -->
                                 <StackPanel x:Name="UpdatesSubToolbar" Orientation="Horizontal" Visibility="Collapsed">
@@ -1082,11 +1141,11 @@
                                 </Border>
 
                                 <StackPanel Grid.Column="1">
-                                    <TextBlock Text="KIRON PROHORI — Windows Security &amp; Antivirus V1.0"
+                                    <TextBlock Text="KIRON PROHORI v2.0.0 — Modern Antivirus &amp; Internet Security Suite"
                                                FontSize="19"
                                                FontWeight="Bold"
                                                Foreground="{DynamicResource PrimaryTextBrush}" />
-                                    <TextBlock Text="Developer &amp; Architect: ARIFUZZAMAN KIRON · Target Platform: Windows 10 &amp; Windows 11 (x64)"
+                                    <TextBlock Text="Developer &amp; Architect: ARIFUZZAMAN (Kiron) · MIT License (2026) · Windows 10 &amp; 11 (x64 &amp; x86)"
                                                FontSize="13"
                                                FontWeight="SemiBold"
                                                Foreground="#0284C7"
@@ -1099,7 +1158,7 @@
                                             Padding="16"
                                             Margin="0,0,0,12">
                                         <TextBlock x:Name="AboutOfficialMessageBlock"
-                                                   Text="KIRON PROHORI is an independent security application designed to help protect Windows computers through intelligent threat detection, malware scanning and security monitoring.&#x0a;&#x0a;Thank you for choosing KIRON PROHORI.&#x0a;&#x0a;Your privacy matters. Your security matters. Your trust matters.&#x0a;&#x0a;Built with care for a safer digital world."
+                                                   Text="KIRON PROHORI v2.0.0 is an independent, MIT-licensed Windows antivirus and internet security suite engineered to protect computers through multi-layer SHA-256 &amp; YARA-style scanning, Canary Ransomware defense, live network/privacy auditing, and safe quarantine.&#x0a;&#x0a;100% Free ($0) · Zero Ads · Zero Sign-Up · Zero API Keys · Zero Telemetry.&#x0a;&#x0a;Licensed under the MIT License — Copyright (c) 2026 ARIFUZZAMAN (Kiron).&#x0a;&#x0a;Built with care for a safer digital world."
                                                    FontSize="13"
                                                    Foreground="{DynamicResource PrimaryTextBrush}"
                                                    TextWrapping="Wrap"
@@ -1107,7 +1166,7 @@
                                     </Border>
 
                                     <TextBlock x:Name="AboutNonAffiliationBlock"
-                                               Text="Non-Affiliation Notice: KIRON PROHORI is an independent product developed by ARIFUZZAMAN KIRON and is not affiliated with Microsoft, Kaspersky, ESET, Malwarebytes, Norton, McAfee, or other antivirus vendors."
+                                               Text="Open-Source Transparency &amp; Non-Affiliation: KIRON PROHORI is an independent MIT-licensed product developed by ARIFUZZAMAN (Kiron) and is not affiliated with Microsoft, Kaspersky, Bitdefender, ESET, Malwarebytes, Norton, or McAfee."
                                                FontSize="11.5"
                                                Foreground="{DynamicResource SecondaryTextBrush}"
                                                TextWrapping="Wrap" />
@@ -1154,13 +1213,13 @@
                                        UseLayoutRounding="True" />
                             </Border>
 
-                            <TextBlock Text="Welcome to KIRON PROHORI"
+                            <TextBlock Text="Welcome to KIRON PROHORI v2.0"
                                        FontSize="24"
                                        FontWeight="Bold"
                                        Foreground="{DynamicResource PrimaryTextBrush}"
                                        HorizontalAlignment="Center" />
 
-                            <TextBlock Text="Windows 10 &amp; Windows 11 (x64) Security Companion · By ARIFUZZAMAN KIRON"
+                            <TextBlock Text="MIT-Licensed Windows 10 &amp; 11 Antivirus Suite · By ARIFUZZAMAN (Kiron)"
                                        FontSize="12.5"
                                        FontWeight="SemiBold"
                                        Foreground="#0284C7"
@@ -1174,7 +1233,7 @@
                                     Padding="18,14"
                                     Margin="0,0,0,22">
                                 <StackPanel>
-                                    <TextBlock Text="✓  Zero Telemetry by Default — No personal files or browsing history ever leave your PC."
+                                    <TextBlock Text="✓  Zero Telemetry, Zero Ads, Zero Sign-Up — 100% Free ($0) MIT Open Source."
                                                FontSize="12.5"
                                                FontWeight="SemiBold"
                                                Foreground="{DynamicResource PrimaryTextBrush}"
@@ -1184,7 +1243,7 @@
                                                FontWeight="SemiBold"
                                                Foreground="{DynamicResource PrimaryTextBrush}"
                                                Margin="0,0,0,6" />
-                                    <TextBlock Text="✓  Quarantine-First Policy — Isolates threats safely; permanent deletion always requires your consent."
+                                    <TextBlock Text="✓  Quarantine-First &amp; Canary Shield — Real YARA-style engine, Process Guard, Wi-Fi Auditor &amp; DoD Shredder."
                                                FontSize="12.5"
                                                FontWeight="SemiBold"
                                                Foreground="{DynamicResource PrimaryTextBrush}" />
@@ -1202,6 +1261,7 @@
                     </Border>
                 </Border>
 
+                </Grid>
             </Grid>
 
             <!-- ========================================================================= -->
@@ -1235,7 +1295,7 @@
                                 Padding="11,5"
                                 Margin="0,0,8,0" />
                         <Button x:Name="NavAboutBtn"
-                                Content="ℹ About &amp; License"
+                                Content="ℹ About &amp; MIT License"
                                 Click="OnAboutViewClick"
                                 Style="{StaticResource ModernActionButtonStyle}"
                                 Padding="11,5" />
@@ -1244,7 +1304,7 @@
                     <!-- Center: Live Status Message -->
                     <TextBlock x:Name="StatusFooterText"
                                Grid.Column="1"
-                               Text="Ready · Click any glass tile to inspect or run a Quick Scan."
+                               Text="Ready · KIRON PROHORI v2.0.0 Active."
                                FontSize="11.5"
                                Foreground="{DynamicResource SecondaryTextBrush}"
                                VerticalAlignment="Center"
@@ -1254,7 +1314,7 @@
 
                     <!-- Bottom-Right: Signature Tagline -->
                     <TextBlock Grid.Column="2"
-                               Text="KIRON PROHORI v1.0 · Free Forever · Zero Telemetry"
+                               Text="KIRON PROHORI v2.0.0 · MIT Open Source · $0 Free Forever"
                                FontSize="11.5"
                                FontWeight="SemiBold"
                                Foreground="#059669"

@@ -47,6 +47,10 @@ public partial class MainWindow : Window
     private readonly LocalSecurityAuditRepository _auditRepository;
     private readonly ProcessAndMemorySecurityInspector _processInspector;
     private readonly SystemCleanupPreviewInspector _cleanupInspector;
+    private readonly LiveRunningProcessGuard _liveProcessGuard;
+    private readonly WindowsPersistenceAuditor _persistenceAuditor;
+    private readonly ProcessNetworkConnectionMapper _networkMapper;
+    private readonly HomeWifiAndRouterAuditor _wifiAuditor;
 
     private readonly string _localAppDataDir;
     private readonly string _uiPreferencesFilePath;
@@ -126,6 +130,10 @@ public partial class MainWindow : Window
         _auditRepository = new LocalSecurityAuditRepository(Path.Combine(_localAppDataDir, "Database", "security-audit-db.json"));
         _processInspector = new ProcessAndMemorySecurityInspector();
         _cleanupInspector = new SystemCleanupPreviewInspector();
+        _liveProcessGuard = new LiveRunningProcessGuard();
+        _persistenceAuditor = new WindowsPersistenceAuditor();
+        _networkMapper = new ProcessNetworkConnectionMapper();
+        _wifiAuditor = new HomeWifiAndRouterAuditor();
 
         LoadLocalUiPreferences();
         ApplyThemePalette();
@@ -854,8 +862,36 @@ public partial class MainWindow : Window
             HeroStatusPillText.Text = IsBengaliLanguage ? "সুরক্ষা সক্রিয় · ইকো-মোড" : "PROTECTION LIVE · ECO-AI";
             HeroHeadlineText.Text = IsBengaliLanguage ? "আপনার সুরক্ষা এখন সক্রিয় রয়েছে" : "Your protection is live now";
             HeroHeadlineText.Foreground = CreateBrush(_isDarkTheme ? "#F8FAFC" : "#0F172A");
-            HeroSubheadlineText.Text = "Eco-Power Green Computing Mode, Local Heuristic AI Risk Score (0–100), Infostealer & Fake AI App Guard, and Chrome/Edge MV3 Web Protection are active.";
+            HeroSubheadlineText.Text = "Multi-Layer SHA-256 + YARA-Style Engine, Canary Ransomware Trap, Live Process & Persistence Guard, Wi-Fi Auditor, and MV3 Web Protection are active.";
             HeroSubheadlineText.Foreground = CreateBrush(_isDarkTheme ? "#94A3B8" : "#334155");
+        }
+
+        // v2.0.0 Live Protection Score (0-100) + Real Process RAM Eco-Gauge + Canary Status
+        int score = 100;
+        if (activeThreats > 0) score -= Math.Min(45, activeThreats * 15);
+        if (!_realTimeMonitor.IsMonitoringActive) score -= 10;
+        if (!_ransomwareShield.IsShieldEnabled) score -= 10;
+        score = Math.Clamp(score, 10, 100);
+
+        if (ProtectionScoreValueText != null)
+        {
+            string rating = score >= 90 ? "EXCELLENT" : score >= 70 ? "GOOD" : "ACTION NEEDED";
+            ProtectionScoreValueText.Text = $"{score} / 100 · {rating}";
+            ProtectionScoreValueText.Foreground = CreateBrush(score >= 85 ? "#10B981" : score >= 65 ? "#F59E0B" : "#EF4444");
+        }
+
+        if (EcoResourceGaugeText != null)
+        {
+            long ramMb = Math.Max(1, System.Diagnostics.Process.GetCurrentProcess().WorkingSet64 / (1024 * 1024));
+            EcoResourceGaugeText.Text = $"RAM: {ramMb} MB · Eco {(_performanceGuard.EcoPowerModeEnabled ? "ON" : "OFF")}";
+        }
+
+        if (CanaryStatusPillText != null)
+        {
+            int canaries = _ransomwareShield.DeployedCanaryCount;
+            CanaryStatusPillText.Text = canaries > 0
+                ? $"Canary Trap: {canaries} Armed"
+                : "Canary Trap: Ready";
         }
 
         if (DashCardRealtimeBadge != null)
@@ -1477,24 +1513,31 @@ public partial class MainWindow : Window
         CurrentSectionTitle.Text = "Webcam & Microphone Privacy Protection (Read-Only Monitor)";
         ActiveScanBannerTitle.Text = "CAMERA & MICROPHONE CONSENT STORE MONITOR";
         var snapshot = _privacyMonitor.GetPrivacySnapshot();
-        ActiveScanLivePathText.Text = $"Camera State: {snapshot.CameraMonitoringState} ({snapshot.GlobalCameraConsent}) · Mic State: {snapshot.MicrophoneMonitoringState} ({snapshot.GlobalMicrophoneConsent})";
-        RightPanelHeaderText.Text = "WINDOWS CAMERA & MICROPHONE PERMISSIONS (READ-ONLY)";
+        var activeAlerts = _privacyMonitor.GetActiveWebcamAndMicAlerts(snapshot);
+        ActiveScanLivePathText.Text = $"Camera: {snapshot.GlobalCameraConsent} · Mic: {snapshot.GlobalMicrophoneConsent} · Active Hardware Alerts: {activeAlerts.Count}";
+        RightPanelHeaderText.Text = "LIVE WEBCAM & MICROPHONE ACTIVE CONSUMERS (LastUsedTimeStop == 0)";
         QuarantineListBox.Items.Clear();
         QuarantineListBox.Items.Add(
-            $"[GLOBAL PRIVACY] Camera Global Consent: {snapshot.GlobalCameraConsent} | Microphone Global Consent: {snapshot.GlobalMicrophoneConsent}"
+            $"[LIVE MONITOR] Active Camera/Mic Consumers Now: {activeAlerts.Count} | Global Camera: {snapshot.GlobalCameraConsent} | Global Mic: {snapshot.GlobalMicrophoneConsent}"
         );
+        foreach (var alert in activeAlerts)
+        {
+            QuarantineListBox.Items.Add($"[ACTIVE NOW · {alert.AlertSeverity}] {alert.AlertMessage}");
+        }
         QuarantineListBox.Items.Add($"[DISCLOSURE] {snapshot.LimitationDisclosure}");
-        foreach (var app in snapshot.ApplicationPermissions.Take(20))
+        foreach (var app in snapshot.ApplicationPermissions.Take(25))
         {
             QuarantineListBox.Items.Add(
-                $"[{app.DeviceCategory}] {app.ApplicationId} | Consent: {app.ConsentValue} | Currently Active: {app.IsCurrentlyActive}"
+                $"[{app.DeviceCategory}] {app.ApplicationId} | Consent: {app.ConsentValue} | Active Now: {app.IsCurrentlyActive}"
             );
         }
         if (snapshot.ApplicationPermissions.Count == 0)
         {
             QuarantineListBox.Items.Add("No individual desktop/packaged app camera or microphone consent entries recorded in current user profile.");
         }
-        StatusFooterText.Text = snapshot.LimitationDisclosure;
+        StatusFooterText.Text = activeAlerts.Count > 0
+            ? $"Privacy Alert: {activeAlerts.Count} application(s) currently accessing Webcam or Microphone."
+            : snapshot.LimitationDisclosure;
     }
 
     private void OnCheckUpdatesClick(object sender, RoutedEventArgs e)
@@ -2013,6 +2056,236 @@ public partial class MainWindow : Window
         if (OuterWindowFrame != null)
         {
             OuterWindowFrame.Background = bgBrush;
+        }
+    }
+
+    // =========================================================================
+    // 8. v2.0.0 FLAGSHIP TOOLS (CANARY TRAP, PROCESS GUARD, PERSISTENCE,
+    //    LIVE NETWORK/FIREWALL, HOME WI-FI AUDITOR & 3-PASS DoD SHREDDER)
+    // =========================================================================
+
+    private void OnInternetNetworkHubClick(object sender, RoutedEventArgs e)
+    {
+        OnWebProtectionViewClick(sender, e);
+    }
+
+    private void OnPrivacyToolsHubClick(object sender, RoutedEventArgs e)
+    {
+        OnPrivacyProtectionViewClick(sender, e);
+    }
+
+    private void OnDeployAndVerifyCanaryClick(object sender, RoutedEventArgs e)
+    {
+        ShowActiveWorkspaceView(showScannerInspector: true, isExclusionsFirewallTab: true);
+        CurrentSectionTitle.Text = "Canary Ransomware Shield (v2.0)";
+        RightPanelHeaderText.Text = "CANARY TRAP DECOY STATUS & INTEGRITY AUDIT";
+        QuarantineListBox.Items.Clear();
+
+        int watchers = _ransomwareShield.StartProtectedFolderMonitoring();
+        var deployed = _ransomwareShield.DeployCanaryDecoyFiles();
+        var alerts = _ransomwareShield.VerifyCanaryIntegrity();
+
+        QuarantineListBox.Items.Add($"Canary Watchers Active: {watchers} | Deployed Hidden Decoys: {deployed.Count}");
+        QuarantineListBox.Items.Add($"Integrity Verification Alerts: {alerts.Count} ({(alerts.Count == 0 ? "ALL CANARIES INTACT" : "CRITICAL TAMPER DETECTED")})");
+        QuarantineListBox.Items.Add("─────────────────────────────────────────────────────────────────────");
+
+        foreach (var decoy in deployed)
+        {
+            QuarantineListBox.Items.Add($"[ARMED] {decoy.CanaryFilePath} (SHA-256: {decoy.ExpectedSha256[..16]}...)");
+        }
+
+        foreach (var alert in alerts)
+        {
+            QuarantineListBox.Items.Add($"[CRITICAL] {alert.AnomalyCategory}: {alert.Explanation}");
+        }
+
+        UpdateHeroProtectionBannerState();
+        StatusFooterText.Text = $"Canary Ransomware Shield armed across {deployed.Count} protected folder(s).";
+    }
+
+    private void OnInspectLiveProcessesClick(object sender, RoutedEventArgs e)
+    {
+        ShowActiveWorkspaceView(showScannerInspector: true, isExclusionsFirewallTab: true);
+        CurrentSectionTitle.Text = "Live Running Process Guard (Authenticode Verified)";
+        RightPanelHeaderText.Text = "SUSPICIOUS RUNNING PROCESSES & PARENT-CHILD ANOMALIES";
+        QuarantineListBox.Items.Clear();
+
+        var findings = _liveProcessGuard.InspectLiveProcesses();
+        if (findings.Count == 0)
+        {
+            QuarantineListBox.Items.Add("[CLEAN] No unsigned %TEMP%/%APPDATA% processes or suspicious parent-child chains detected.");
+        }
+        else
+        {
+            foreach (var p in findings)
+            {
+                QuarantineListBox.Items.Add(
+                    $"[{p.Severity} · Risk {p.RiskScore0To100}/100] PID {p.ProcessId} ({p.ProcessName}) | Parent: {p.ParentProcessName} | Signed: {p.IsAuthenticodeSigned} | {p.Reason} | Path: {p.ExecutablePath}");
+            }
+        }
+
+        StatusFooterText.Text = $"Live Process Guard audited running processes ({findings.Count} flagged).";
+    }
+
+    private void OnAuditPersistenceClick(object sender, RoutedEventArgs e)
+    {
+        ShowActiveWorkspaceView(showScannerInspector: true, isExclusionsFirewallTab: true);
+        CurrentSectionTitle.Text = "Persistence & Hijack Cleaner (Run / Startup / Tasks)";
+        RightPanelHeaderText.Text = "WINDOWS STARTUP & PERSISTENCE RISK AUDIT (READ-ONLY)";
+        QuarantineListBox.Items.Clear();
+
+        var entries = _persistenceAuditor.AuditAllPersistenceLocations();
+        QuarantineListBox.Items.Add($"Audited {entries.Count} Windows persistence entries (HKCU/HKLM Run/RunOnce, Startup Folders, Scheduled Tasks).");
+        QuarantineListBox.Items.Add("─────────────────────────────────────────────────────────────────────");
+
+        foreach (var item in entries.Take(60))
+        {
+            QuarantineListBox.Items.Add(
+                $"[{item.Severity} · Risk {item.RiskScore0To100}/100] [{item.SourceType}] {item.EntryName} => {item.CommandOrTarget} ({item.RiskReason})");
+        }
+
+        StatusFooterText.Text = $"Persistence Auditor inspected {entries.Count} startup entries.";
+    }
+
+    private void OnInspectOutboundNetworkClick(object sender, RoutedEventArgs e)
+    {
+        ShowActiveWorkspaceView(showScannerInspector: true, isWebDownloadTab: true);
+        CurrentSectionTitle.Text = "Live Outbound Network Connections & Firewall Companion";
+        RightPanelHeaderText.Text = "ACTIVE OUTBOUND TCP CONNECTIONS MAPPED TO PROCESSES";
+        QuarantineListBox.Items.Clear();
+
+        var connections = _networkMapper.GetActiveOutboundConnections();
+        int suspiciousCount = connections.Count(c => c.IsSuspiciousUnsignedOutbound);
+        QuarantineListBox.Items.Add($"Active Outbound Connections: {connections.Count} | Suspicious Unsigned Outbound: {suspiciousCount}");
+        QuarantineListBox.Items.Add("─────────────────────────────────────────────────────────────────────");
+
+        foreach (var conn in connections.Take(60))
+        {
+            string tag = conn.IsSuspiciousUnsignedOutbound ? "[SUSPICIOUS UNSIGNED]" : conn.IsAuthenticodeSigned ? "[SIGNED]" : "[UNSIGNED]";
+            QuarantineListBox.Items.Add(
+                $"{tag} {conn.ProcessName} (PID {conn.ProcessId}) | {conn.LocalEndpoint} -> {conn.RemoteEndpoint} ({conn.State}) | {conn.RiskAssessment}");
+        }
+
+        StatusFooterText.Text = $"Mapped {connections.Count} live outbound network connection(s).";
+    }
+
+    private async void OnBlockOutboundAppClick(object sender, RoutedEventArgs e)
+    {
+        var dialog = new Microsoft.Win32.OpenFileDialog
+        {
+            Title = "Select Executable to Block Outbound via Windows Firewall",
+            Filter = "Windows Executables (*.exe)|*.exe|All Files (*.*)|*.*"
+        };
+
+        if (dialog.ShowDialog() != true || string.IsNullOrWhiteSpace(dialog.FileName))
+        {
+            return;
+        }
+
+        var sig = AuthenticodeSignatureVerifier.VerifyFileSignature(dialog.FileName);
+        if (sig.IsProtectedSystemBinary)
+        {
+            System.Windows.MessageBox.Show(
+                $"Blocked for OS Safety:\n\n{sig.AssessmentNote}",
+                "KIRON PROHORI — Protected System Binary",
+                MessageBoxButton.OK,
+                MessageBoxImage.Warning);
+            return;
+        }
+
+        var confirm = System.Windows.MessageBox.Show(
+            $"Create a Windows Firewall outbound block rule for:\n{dialog.FileName}\n\n(Windows Firewall stays enabled; only outbound traffic for this app will be blocked.)",
+            "KIRON PROHORI — Confirm Outbound Firewall Rule",
+            MessageBoxButton.YesNo,
+            MessageBoxImage.Question);
+
+        if (confirm != MessageBoxResult.Yes) return;
+
+        try
+        {
+            var (applied, ruleName, output) = await ProcessNetworkConnectionMapper.BlockOutboundApplicationAsync(dialog.FileName, userConfirmed: true);
+            System.Windows.MessageBox.Show(
+                $"Rule: {ruleName}\nApplied: {applied}\nDetails: {output}",
+                "KIRON PROHORI — Windows Firewall Companion",
+                MessageBoxButton.OK,
+                applied ? MessageBoxImage.Information : MessageBoxImage.Warning);
+            StatusFooterText.Text = $"Firewall companion: {output}";
+        }
+        catch (Exception ex)
+        {
+            System.Windows.MessageBox.Show(ex.Message, "KIRON PROHORI — Firewall Companion", MessageBoxButton.OK, MessageBoxImage.Warning);
+        }
+    }
+
+    private async void OnRunHomeWifiAuditClick(object sender, RoutedEventArgs e)
+    {
+        ShowActiveWorkspaceView(showScannerInspector: true, isWebDownloadTab: true);
+        CurrentSectionTitle.Text = "Home Wi-Fi & Router Security Auditor";
+        RightPanelHeaderText.Text = "DEFAULT GATEWAY, ARP LAN DEVICES & RISKY PORT CHECKS";
+        QuarantineListBox.Items.Clear();
+        QuarantineListBox.Items.Add("Scanning default gateway, local ARP table, and risky ports (FTP 21, Telnet 23, SMB 445, RDP 3389)...");
+
+        var report = await _wifiAuditor.RunHomeWifiAuditAsync(_appShutdownCts.Token);
+        QuarantineListBox.Items.Clear();
+        QuarantineListBox.Items.Add($"Default Gateway: {report.DefaultGatewayIp} ({report.LocalInterfaceName}) | Rating: {report.OverallSecurityRating}");
+        QuarantineListBox.Items.Add("── RISKY ROUTER/GATEWAY PORT AUDIT ──────────────────────────────────");
+        foreach (var port in report.RiskyPortResults)
+        {
+            QuarantineListBox.Items.Add($"[{(port.IsOpen ? "OPEN · " + port.Severity : "CLOSED · SAFE")}] Port {port.Port} ({port.ServiceName}) — {port.RemediationAdvice}");
+        }
+        QuarantineListBox.Items.Add($"── CONNECTED LAN DEVICES (ARP TABLE: {report.DiscoveredLanDevices.Count}) ───────────────────────");
+        foreach (var dev in report.DiscoveredLanDevices)
+        {
+            QuarantineListBox.Items.Add($"[LAN] IP: {dev.IpAddress,-16} MAC: {dev.MacAddress,-20} Type: {dev.EntryType}");
+        }
+
+        StatusFooterText.Text = $"Home Wi-Fi Audit complete: Gateway {report.DefaultGatewayIp} ({report.DiscoveredLanDevices.Count} LAN devices).";
+    }
+
+    private async void OnShredFileDod3PassClick(object sender, RoutedEventArgs e)
+    {
+        var dialog = new Microsoft.Win32.OpenFileDialog
+        {
+            Title = "Select Sensitive File to Shred (3-Pass DoD 5220.22-M Overwrite)",
+            Filter = "All Files (*.*)|*.*"
+        };
+
+        if (dialog.ShowDialog() != true || string.IsNullOrWhiteSpace(dialog.FileName))
+        {
+            return;
+        }
+
+        if (AuthenticodeSignatureVerifier.IsProtectedSystemPath(dialog.FileName))
+        {
+            System.Windows.MessageBox.Show(
+                "Refused: Protected Windows system paths cannot be shredded.",
+                "KIRON PROHORI — OS Safety Guard",
+                MessageBoxButton.OK,
+                MessageBoxImage.Warning);
+            return;
+        }
+
+        var confirm = System.Windows.MessageBox.Show(
+            $"PERMANENTLY SHRED FILE?\n\n{dialog.FileName}\n\nStandard: {SecureFileShredder.Dod3PassStandard}\n\nThis file will be overwritten 3 times and CANNOT be recovered!",
+            "KIRON PROHORI — Confirm 3-Pass DoD File Shredder",
+            MessageBoxButton.YesNo,
+            MessageBoxImage.Warning);
+
+        if (confirm != MessageBoxResult.Yes) return;
+
+        try
+        {
+            var result = await SecureFileShredder.ShredFile3PassDodAsync(dialog.FileName, userConfirmed: true, _appShutdownCts.Token);
+            System.Windows.MessageBox.Show(
+                result.Summary,
+                "KIRON PROHORI — File Shredded",
+                MessageBoxButton.OK,
+                MessageBoxImage.Information);
+            StatusFooterText.Text = result.Summary;
+        }
+        catch (Exception ex)
+        {
+            System.Windows.MessageBox.Show(ex.Message, "KIRON PROHORI — Shredder Error", MessageBoxButton.OK, MessageBoxImage.Error);
         }
     }
 

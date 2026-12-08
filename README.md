@@ -1,22 +1,33 @@
-# KIRON PROHORI (কিরণ প্রহরী) — Independent Cyber Threat Intelligence & Windows 10/11 (x64) Security Suite
+# KIRON PROHORI (কিরণ প্রহরী) v2.0.0 — Modern Windows Antivirus & Internet Security Suite
 
-**Version:** `1.0.0` (Windows Agent & Browser Protection V1.0) / `0.1.0` (Cyber Threat Intelligence Cloud)  
-**Developer:** **ARIFUZZAMAN KIRON**  
-**Official Download & Documentation Site (GitHub Pages):** [https://fenibdnew.github.io/KIRON-PROHORI/](https://fenibdnew.github.io/KIRON-PROHORI/)  
+**Version:** `2.0.0` (Windows Antivirus & Internet Security Suite — MIT Licensed)  
+**Developer & Architect:** **ARIFUZZAMAN (Kiron)**  
+**License:** **MIT License (Copyright © 2026 ARIFUZZAMAN (Kiron))**  
+**Official Website & Download Portal:** [https://fenibdnew.github.io/KIRON-PROHORI/](https://fenibdnew.github.io/KIRON-PROHORI/)  
 **Official GitHub Repository:** [https://github.com/fenibdnew/KIRON-PROHORI](https://github.com/fenibdnew/KIRON-PROHORI)  
-**Official Windows x64 Releases:** [https://github.com/fenibdnew/KIRON-PROHORI/releases/latest](https://github.com/fenibdnew/KIRON-PROHORI/releases/latest)  
-**Budget Policy:** **Strict $0.00 Hard Cap** (No paid APIs, no paid cloud infrastructure, no runtime paid AI inference, no credit card required)  
-**Privacy Policy:** **No Telemetry by Default** · **Quarantine-First Remediation**  
+**Official Windows Releases (x64 & x86):** [https://github.com/fenibdnew/KIRON-PROHORI/releases/latest](https://github.com/fenibdnew/KIRON-PROHORI/releases/latest)  
+**Budget Policy:** **100% Free ($0.00 Forever) · Zero Ads · Zero Sign-Up · Zero API Keys**  
+**Privacy Policy:** **No Telemetry by Default · Quarantine-First Remediation · Safe Defender Coexistence**  
 **Languages:** Bilingual English (`en`) & Bengali (`বাংলা` / `bn`)
+
+---
+
+## What's New in KIRON PROHORI v2.0.0
+
+- **Multi-Layer Real Threat Detection Engine:** Streaming 64 KB SHA-256 matcher + built-in pure-.NET **YARA-Style Multi-Rule Heuristic Engine** (`YaraStyleRuleEngine`) covering high-entropy packed PE binaries + suspicious injection APIs (`VirtualAllocEx`, `WriteProcessMemory`, `CreateRemoteThread`), obfuscated LOLBin scripts (`powershell -enc`, `mshta`, `wscript`, `certutil`), infostealer credential clusters, and USB shortcut worms + zero-account GitHub HTTPS threat-definition updater with RSA-2048/SHA-256 verification and automatic rollback.
+- **Canary Ransomware Shield & Active File Guard:** Lightweight hidden read-verified canary decoy traps (`.kp_canary_guard.txt`) across protected folders (`Desktop`, `Documents`, `Pictures`) + sliding-window mass-modification burst monitor & ransom-note detection.
+- **Malwarebytes-Grade Process Guard & Persistence Auditor:** Inspects active processes for unsigned `%TEMP%`/`%APPDATA%` binaries and Office/Browser → Script Interpreter parent-child anomalies, verifies **Windows Authenticode signatures (`WinVerifyTrust`)** to protect critical Microsoft/Windows OS binaries, and audits `HKCU`/`HKLM` Run/RunOnce, Startup folders, and Scheduled Tasks with automatic local JSON backup before disabling.
+- **Full Internet Security, Firewall Companion & Privacy Guard:** Strengthened anti-phishing URL & double-extension download blocker (`.pdf.exe`, `.jpg.scr`, `.doc.vbs`, `.zip.lnk`), live outbound TCP process mapper (`GetExtendedTcpTable`) with one-click Windows Firewall outbound block (`netsh advfirewall`), Home Wi-Fi & Router Security Auditor (gateway, ARP LAN devices, risky ports 21/23/445/3389), live Webcam/Microphone active app monitor (`LastUsedTimeStop == 0`), and a real **3-Pass DoD 5220.22-M Secure File Shredder**.
+- **Flagship Modern WPF Desktop UI:** Sleek left navigation rail, live Protection Score (0–100), real-time RAM/Eco gauge, dual themes (**Obsidian Cyber Dark** & **Light Minimal Glass**), and instant **English / বাংলা** switching.
 
 ---
 
 ## 1. Mission & Non-Affiliation Declaration
 
-**KIRON PROHORI** helps IT technicians, security researchers, small businesses, and ordinary users protect Windows 10/11 (x64) endpoints and understand publicly documented cybersecurity threats, software vulnerabilities, malware distribution indicators, and online scams.
+**KIRON PROHORI** helps IT technicians, security researchers, small businesses, and everyday Windows users protect Windows 10/11 (x64 & x86) endpoints and inspect cybersecurity threats with 100% open-source MIT transparency.
 
 > **IMPORTANT PRODUCT IDENTITY & NON-AFFILIATION NOTICE:**  
-> KIRON PROHORI is an **independent defensive cybersecurity intelligence product**. It is **not** affiliated with, endorsed by, sponsored by, or operated by **CISA, NIST, MITRE/CVE, FIRST, abuse.ch, CIRCL, GitHub, Google**, or any government agency. All threat intelligence displayed is for defensive educational and informational triage only and does not constitute legal compliance certification or a guarantee of safety.
+> KIRON PROHORI is an **independent MIT-licensed open-source defensive cybersecurity product** developed by **ARIFUZZAMAN (Kiron)**. It is **not** affiliated with, endorsed by, sponsored by, or operated by **Microsoft, Kaspersky, Bitdefender, Malwarebytes, ESET, Norton, McAfee, CISA, NIST, MITRE/CVE, FIRST, abuse.ch, CIRCL, GitHub, or Google**.
 
 ---
 

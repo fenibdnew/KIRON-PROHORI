@@ -17,10 +17,10 @@
 ; =============================================================================
 
 #define MyAppName "KIRON PROHORI"
-#define MyAppSubtitle "Windows Security & Antivirus"
-#define MyAppVersion "1.0.0"
-#define MyAppPublisher "ARIFUZZAMAN KIRON"
-#define MyAppURL "https://kironprohori.security"
+#define MyAppSubtitle "Modern Antivirus & Internet Security Suite"
+#define MyAppVersion "2.0.0"
+#define MyAppPublisher "ARIFUZZAMAN (Kiron)"
+#define MyAppURL "https://fenibdnew.github.io/KIRON-PROHORI/"
 #define MyAppExeName "KironProhori.Desktop.exe"
 #define MyServiceExeName "KironProhori.Service.exe"
 #define MyServiceName "KironProhoriSecurityService"
@@ -29,11 +29,11 @@
 AppId={{2944D822-43DC-46F2-875E-2B24F2FFA62E}
 AppName={#MyAppName}
 AppVersion={#MyAppVersion}
-AppVerName={#MyAppName} {#MyAppSubtitle} V{#MyAppVersion}
+AppVerName={#MyAppName} {#MyAppSubtitle} v{#MyAppVersion}
 AppPublisher={#MyAppPublisher}
 AppPublisherURL={#MyAppURL}
-AppSupportURL={#MyAppURL}/support
-AppUpdatesURL={#MyAppURL}/downloads
+AppSupportURL=https://github.com/fenibdnew/KIRON-PROHORI/issues
+AppUpdatesURL=https://github.com/fenibdnew/KIRON-PROHORI/releases/latest
 DefaultDirName={autopf}\{#MyAppName}
 DefaultGroupName={#MyAppName}
 AllowNoIcons=yes
@@ -48,13 +48,14 @@ Compression=lzma2/ultra64
 SolidCompression=yes
 WizardStyle=modern
 SetupIconFile=..\assets\KironProhori.ico
+LicenseFile=..\..\..\LICENSE
 ChangesAssociations=yes
-UninstallDisplayName={#MyAppName} {#MyAppSubtitle} V{#MyAppVersion}
+UninstallDisplayName={#MyAppName} {#MyAppSubtitle} v{#MyAppVersion}
 UninstallDisplayIcon={app}\KironProhori.ico
-VersionInfoVersion=1.0.0.0
+VersionInfoVersion=2.0.0.0
 VersionInfoCompany={#MyAppPublisher}
-VersionInfoDescription={#MyAppName} Windows Security & Antivirus Setup (x64)
-VersionInfoCopyright=Copyright (C) 2026 {#MyAppPublisher}. All rights reserved.
+VersionInfoDescription={#MyAppName} v2.0.0 Modern Antivirus & Internet Security Setup (x64)
+VersionInfoCopyright=Copyright (c) 2026 {#MyAppPublisher}. MIT License.
 
 [Languages]
 Name: "english"; MessagesFile: "compiler:Default.isl"
