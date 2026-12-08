@@ -4,6 +4,7 @@ using System.IO;
 using System.Linq;
 using System.Security.Cryptography;
 using System.Text;
+using System.Text.Json;
 using System.Threading;
 using System.Threading.Tasks;
 using KironProhori.Agent.Core.BrowserProtection;
@@ -2094,7 +2095,7 @@ Verify SHA-256 in SHA256SUMS.txt
             string doubleExtFile = Path.Combine(tempRoot, "Receipt.pdf.exe");
             await File.WriteAllTextAsync(doubleExtFile, "benign test content with deceptive double extension");
             var dlVerdict = await webGuard.EvaluateBrowserDownloadAsync(new BrowserDownloadEventPayload(
-                DownloadId: 404,
+                DownloadId: "dl-404",
                 DownloadUrl: "https://example.org/Receipt.pdf.exe",
                 WebsiteDomain: "example.org",
                 FileName: "Receipt.pdf.exe",

@@ -9,7 +9,8 @@ namespace KironProhori.Agent.Core.Models;
 public static class AboutBrandMetadata
 {
     public const string ProductName = "KIRON PROHORI";
-    public const string Subtitle = "Modern Antivirus & Internet Security Suite";
+    public const string Subtitle = "Windows Security & Antivirus";
+    public const string SuiteTagline = "Modern Antivirus & Internet Security Suite";
     public const string ProductVersion = "2.0.0";
     public const string DeveloperName = "ARIFUZZAMAN KIRON";
     public const string LicenseHolder = "ARIFUZZAMAN (Kiron)";
@@ -20,10 +21,10 @@ public static class AboutBrandMetadata
     public const string ThreatRemovalPolicy = "QUARANTINE FIRST (Permanent deletion requires separate user confirmation)";
 
     public const string OfficialAboutMessage =
-        "KIRON PROHORI v2.0.0 is an independent, MIT-licensed Windows antivirus and internet security suite engineered to protect computers through multi-layer malware detection, canary ransomware defense, browser protection and security monitoring, live network/privacy auditing, and safe quarantine.\n\n" +
+        "KIRON PROHORI v2.0.0 is an independent, MIT-licensed Windows antivirus and internet security suite engineered by ARIFUZZAMAN (Kiron) to protect computers through multi-layer malware detection, canary ransomware defense, browser protection and security monitoring, live network/privacy auditing, and safe quarantine.\n\n" +
         "100% Free ($0) • Zero Ads • Zero Account Sign-Up • Zero API Keys • Zero Telemetry.\n\n" +
         "Your privacy matters. Your security matters. Your trust matters.\n\n" +
-        "Built with care by ARIFUZZAMAN (Kiron) for a safer digital world.";
+        "Built with care for a safer digital world.";
 
     public const string NonAffiliationNotice =
         "KIRON PROHORI is an independent open-source MIT-licensed product developed by ARIFUZZAMAN (Kiron) and is not affiliated with Microsoft, Kaspersky, Bitdefender, Malwarebytes, ESET, Norton, or McAfee.";
