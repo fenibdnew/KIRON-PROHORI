@@ -185,15 +185,14 @@
                         </StackPanel>
 
                         <StackPanel>
-                            <TextBlock Text="SECURITY SUITE v2.0" FontSize="9.5" FontWeight="Bold" Foreground="{DynamicResource MutedTextBrush}" Margin="8,0,0,10" />
-                            <Button x:Name="RailDashboardBtn" Content="🛡  Dashboard" Click="OnNavigateOverviewClick" Style="{StaticResource ModernActionButtonStyle}" HorizontalContentAlignment="Left" Padding="11,8" Margin="0,0,0,6" />
-                            <Button x:Name="RailScanCenterBtn" Content="⚡  Scan Center" Click="OnQuickScanClick" Style="{StaticResource ModernActionButtonStyle}" HorizontalContentAlignment="Left" Padding="11,8" Margin="0,0,0,6" />
-                            <Button x:Name="RailRealtimeRansomBtn" Content="🔒  Real-Time &amp; Ransomware" Click="OnRansomwareShieldViewClick" Style="{StaticResource ModernActionButtonStyle}" HorizontalContentAlignment="Left" Padding="11,8" Margin="0,0,0,6" />
-                            <Button x:Name="RailInternetNetworkBtn" Content="🌐  Internet &amp; Network" Click="OnInternetNetworkHubClick" Style="{StaticResource ModernActionButtonStyle}" HorizontalContentAlignment="Left" Padding="11,8" Margin="0,0,0,6" />
-                            <Button x:Name="RailPrivacyToolsBtn" Content="🧰  Privacy &amp; Tools" Click="OnPrivacyToolsHubClick" Style="{StaticResource ModernActionButtonStyle}" HorizontalContentAlignment="Left" Padding="11,8" Margin="0,0,0,6" />
-                            <Button x:Name="RailQuarantineBtn" Content="📦  Quarantine Vault" Click="OnRefreshQuarantineClick" Style="{StaticResource ModernActionButtonStyle}" HorizontalContentAlignment="Left" Padding="11,8" Margin="0,0,0,6" />
-                            <Button x:Name="RailAuditReportsBtn" Content="📋  Audit Reports" Click="OnThreatHistoryClick" Style="{StaticResource ModernActionButtonStyle}" HorizontalContentAlignment="Left" Padding="11,8" Margin="0,0,0,6" />
-                            <Button x:Name="RailSettingsBtn" Content="⚙  Settings / About" Click="OnSettingsViewClick" Style="{StaticResource ModernActionButtonStyle}" HorizontalContentAlignment="Left" Padding="11,8" Margin="0,0,0,6" />
+                            <TextBlock Text="ANTIVIRUS SUITE v2.0" FontSize="9.5" FontWeight="Bold" Foreground="{DynamicResource MutedTextBrush}" Margin="8,0,0,10" />
+                            <Button x:Name="RailDashboardBtn" Content="🛡  1. Home" Click="OnNavigateOverviewClick" Style="{StaticResource ModernActionButtonStyle}" HorizontalContentAlignment="Left" Padding="11,9" Margin="0,0,0,7" />
+                            <Button x:Name="RailScanCenterBtn" Content="⚡  2. Scan Center" Click="OnOpenScanCenterTileClick" Style="{StaticResource ModernActionButtonStyle}" HorizontalContentAlignment="Left" Padding="11,9" Margin="0,0,0,7" />
+                            <Button x:Name="RailRealtimeRansomBtn" Content="🔒  3. Active Protection" Click="OnActiveProtectionTabClick" Style="{StaticResource ModernActionButtonStyle}" HorizontalContentAlignment="Left" Padding="11,9" Margin="0,0,0,7" />
+                            <Button x:Name="RailQuarantineBtn" Content="📦  4. Quarantine Vault" Click="OnRefreshQuarantineClick" Style="{StaticResource ModernActionButtonStyle}" HorizontalContentAlignment="Left" Padding="11,9" Margin="0,0,0,7" />
+                            <Button x:Name="RailPrivacyToolsBtn" Content="🧰  5. Privacy &amp; Tools" Click="OnPrivacyToolsHubClick" Style="{StaticResource ModernActionButtonStyle}" HorizontalContentAlignment="Left" Padding="11,9" Margin="0,0,0,10" />
+                            <Separator Background="{DynamicResource GlassBorderBrush}" Margin="4,4,4,10" />
+                            <Button x:Name="RailSettingsBtn" Content="⚙  Settings &amp; MIT About" Click="OnSettingsViewClick" Style="{StaticResource ModernActionButtonStyle}" HorizontalContentAlignment="Left" Padding="11,8" Margin="0,0,0,6" />
                         </StackPanel>
                     </DockPanel>
                 </Border>
@@ -206,6 +205,8 @@
                 <Grid x:Name="DashboardHeroViewPanel" Visibility="Visible">
                     <Grid.RowDefinitions>
                         <!-- Top Hero Protection Banner -->
+                        <RowDefinition Height="Auto" />
+                        <!-- Drag & Drop Scan Zone + 4 Instant Real-Time Shield Toggles -->
                         <RowDefinition Height="Auto" />
                         <!-- Main 4x2 Clickable Glass Tile Grid -->
                         <RowDefinition Height="*" />
@@ -342,37 +343,118 @@
                                            TextWrapping="Wrap" />
                             </StackPanel>
 
-                            <!-- Primary Quick Scan, USB Scan & USB Folder Recovery Buttons (No Glaring White Backgrounds) -->
+                            <!-- Single Prominent Smart Scan Primary CTA -->
                             <StackPanel Grid.Column="2" Orientation="Horizontal" VerticalAlignment="Center">
                                 <Button x:Name="HeroQuickScanCtaBtn"
-                                        Content="⚡ Quick Scan"
+                                        Content="⚡ Smart Scan"
                                         Click="OnQuickScanClick"
                                         Style="{StaticResource PrimaryFluentCtaButtonStyle}"
+                                        Padding="22,12"
+                                        FontSize="13.5"
                                         Margin="0,0,8,0" />
                                 <Button x:Name="HeroUsbScanBtn"
-                                        Content="🔌 USB Scan"
+                                        Content="🔌 USB Auto-Heal"
                                         Click="OnUsbScanClick"
                                         Style="{StaticResource ModernActionButtonStyle}"
                                         Background="#1F10B981"
                                         Foreground="#34D399"
                                         BorderBrush="#4010B981"
-                                        Padding="14,10"
+                                        Padding="14,11"
                                         Margin="0,0,8,0" />
                                 <Button x:Name="HeroDetailsBtn"
-                                        Content="📂 Recover USB"
+                                        Content="📂 Unhide USB"
                                         ToolTip="Unhide folders hidden by USB shortcut viruses"
                                         Click="OnRecoverUsbHiddenFoldersClick"
                                         Style="{StaticResource ModernActionButtonStyle}"
                                         Background="{DynamicResource DarkPillBackgroundBrush}"
                                         Foreground="{DynamicResource DarkPillTextBrush}"
                                         BorderBrush="{DynamicResource GlassBorderBrush}"
-                                        Padding="14,10" />
+                                        Padding="13,11" />
                             </StackPanel>
                         </Grid>
                     </Border>
 
+                    <!-- DRAG & DROP FILE/FOLDER SCAN ZONE + 4 INSTANT REAL-TIME SHIELD TOGGLES -->
+                    <Grid Grid.Row="1" Margin="6,0,6,12">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="1.2*" />
+                            <ColumnDefinition Width="2.8*" />
+                        </Grid.ColumnDefinitions>
+
+                        <Border x:Name="DragDropScanZoneBorder"
+                                Grid.Column="0"
+                                AllowDrop="True"
+                                DragOver="OnDragDropZoneDragOver"
+                                Drop="OnDragDropZoneDrop"
+                                Background="{DynamicResource GlassCardBrush}"
+                                BorderBrush="#4010B981"
+                                BorderThickness="1.5"
+                                CornerRadius="12"
+                                Padding="14,10"
+                                Margin="0,0,10,0">
+                            <StackPanel VerticalAlignment="Center">
+                                <TextBlock Text="📥 Drag &amp; Drop File or Folder to Scan"
+                                           FontSize="12"
+                                           FontWeight="Bold"
+                                           Foreground="#34D399" />
+                                <TextBlock x:Name="DragDropStatusText"
+                                           Text="Drop any file, installer, or USB folder here for instant SHA-256 + YARA scan"
+                                           FontSize="10.5"
+                                           Foreground="{DynamicResource SecondaryTextBrush}"
+                                           TextWrapping="Wrap"
+                                           Margin="0,2,0,0" />
+                            </StackPanel>
+                        </Border>
+
+                        <UniformGrid Grid.Column="1" Columns="4" Rows="1">
+                            <Button x:Name="QuickShieldFileGuardBtn"
+                                    Click="OnToggleRealtimeEngineClick"
+                                    Style="{StaticResource ModernActionButtonStyle}"
+                                    Margin="0,0,6,0"
+                                    Padding="10,8"
+                                    HorizontalContentAlignment="Left">
+                                <StackPanel>
+                                    <TextBlock Text="File Guard" FontSize="11.5" FontWeight="Bold" Foreground="{DynamicResource PrimaryTextBrush}" />
+                                    <TextBlock x:Name="QuickShieldFileGuardStatus" Text="ACTIVE · ON" FontSize="10" FontWeight="SemiBold" Foreground="#10B981" />
+                                </StackPanel>
+                            </Button>
+                            <Button x:Name="QuickShieldUsbGuardBtn"
+                                    Click="OnVaccinateUsbDriveClick"
+                                    Style="{StaticResource ModernActionButtonStyle}"
+                                    Margin="0,0,6,0"
+                                    Padding="10,8"
+                                    HorizontalContentAlignment="Left">
+                                <StackPanel>
+                                    <TextBlock Text="USB Guard" FontSize="11.5" FontWeight="Bold" Foreground="{DynamicResource PrimaryTextBrush}" />
+                                    <TextBlock x:Name="QuickShieldUsbGuardStatus" Text="AUTO-HEAL · ON" FontSize="10" FontWeight="SemiBold" Foreground="#10B981" />
+                                </StackPanel>
+                            </Button>
+                            <Button x:Name="QuickShieldWebGuardBtn"
+                                    Click="OnWebProtectionViewClick"
+                                    Style="{StaticResource ModernActionButtonStyle}"
+                                    Margin="0,0,6,0"
+                                    Padding="10,8"
+                                    HorizontalContentAlignment="Left">
+                                <StackPanel>
+                                    <TextBlock Text="Web &amp; Phishing" FontSize="11.5" FontWeight="Bold" Foreground="{DynamicResource PrimaryTextBrush}" />
+                                    <TextBlock x:Name="QuickShieldWebGuardStatus" Text="MV3 + HOSTS" FontSize="10" FontWeight="SemiBold" Foreground="#10B981" />
+                                </StackPanel>
+                            </Button>
+                            <Button x:Name="QuickShieldRansomGuardBtn"
+                                    Click="OnDeployAndVerifyCanaryClick"
+                                    Style="{StaticResource ModernActionButtonStyle}"
+                                    Padding="10,8"
+                                    HorizontalContentAlignment="Left">
+                                <StackPanel>
+                                    <TextBlock Text="Ransomware Shield" FontSize="11.5" FontWeight="Bold" Foreground="{DynamicResource PrimaryTextBrush}" />
+                                    <TextBlock x:Name="QuickShieldRansomGuardStatus" Text="CANARY ARMED" FontSize="10" FontWeight="SemiBold" Foreground="#10B981" />
+                                </StackPanel>
+                            </Button>
+                        </UniformGrid>
+                    </Grid>
+
                     <!-- MAIN 4x2 ACTION TILE GRID (8 CARDS WITH TRANSLUCENT EMERALD CONTAINERS, LUCIDE ICONS & DARK PILLS) -->
-                    <UniformGrid Grid.Row="1" Columns="4" Rows="2">
+                    <UniformGrid Grid.Row="2" Columns="4" Rows="2">
 
                         <!-- Tile 1: Malware Scan -->
                         <Button x:Name="NavQuickScanBtn"
@@ -811,28 +893,36 @@
                                     <Button x:Name="NavEmailAttachmentScanBtn" Content="📧 Email Attachment" ToolTip="Scan downloaded email attachments locally (Direct mailbox access: Planned)" Click="OnEmailAttachmentScanClick" Style="{StaticResource ModernActionButtonStyle}" Padding="12,6" FontSize="11.5" />
                                 </StackPanel>
 
-                                <!-- Web, Download, Live Outbound Network & Home Wi-Fi Auditor Sub-Tab Switcher -->
-                                <StackPanel x:Name="WebAndDownloadSubToolbar" Orientation="Horizontal" Visibility="Collapsed">
-                                    <Button Content="🌐 Web Guard (ON)" Click="OnWebProtectionViewClick" Style="{StaticResource PrimaryFluentCtaButtonStyle}" Padding="11,6" FontSize="11" Margin="0,0,5,0" />
-                                    <Button x:Name="NavDownloadProtectionBtn" Content="⬇ Download Guard" Click="OnDownloadProtectionViewClick" Style="{StaticResource ModernActionButtonStyle}" Padding="11,6" FontSize="11" Margin="0,0,5,0" />
-                                    <Button x:Name="NavSafeBankingBtn" Content="🏦 Safe Banking" ToolTip="Verify HTTPS financial domains &amp; phishing redirects" Click="OnSafeBankingViewClick" Style="{StaticResource ModernActionButtonStyle}" Padding="11,6" FontSize="11" Margin="0,0,5,0" />
-                                    <Button x:Name="InspectOutboundNetworkBtn" Content="📡 Live Connections" ToolTip="Inspect active outbound TCP connections mapped to processes" Click="OnInspectOutboundNetworkClick" Style="{StaticResource ModernActionButtonStyle}" Padding="11,6" FontSize="11" Margin="0,0,5,0" />
-                                    <Button x:Name="BlockOutboundAppBtn" Content="🚫 Block Outbound App" ToolTip="Create a Windows Firewall outbound block rule for an unsigned executable" Click="OnBlockOutboundAppClick" Style="{StaticResource ModernActionButtonStyle}" Padding="11,6" FontSize="11" Margin="0,0,5,0" />
-                                    <Button x:Name="RunHomeWifiAuditBtn" Content="📶 Wi-Fi &amp; Router Audit" ToolTip="Detect default gateway, ARP LAN devices, and risky exposed ports (21/23/445/3389)" Click="OnRunHomeWifiAuditClick" Style="{StaticResource ModernActionButtonStyle}" Padding="11,6" FontSize="11" />
-                                </StackPanel>
+                                <!-- Web, Hosts Blocker, Live Outbound Network, Clipboard ClickFix & Home Wi-Fi Auditor Sub-Tab Switcher -->
+                                <WrapPanel x:Name="WebAndDownloadSubToolbar" Orientation="Horizontal" Visibility="Collapsed">
+                                    <Button Content="🌐 Web Guard" Click="OnWebProtectionViewClick" Style="{StaticResource PrimaryFluentCtaButtonStyle}" Padding="10,6" FontSize="11" Margin="0,0,5,4" />
+                                    <Button x:Name="NavDownloadProtectionBtn" Content="⬇ Download Guard" Click="OnDownloadProtectionViewClick" Style="{StaticResource ModernActionButtonStyle}" Padding="10,6" FontSize="11" Margin="0,0,5,4" />
+                                    <Button x:Name="NavSafeBankingBtn" Content="🏦 Safe Banking" ToolTip="Verify HTTPS financial domains &amp; phishing redirects" Click="OnSafeBankingViewClick" Style="{StaticResource ModernActionButtonStyle}" Padding="10,6" FontSize="11" Margin="0,0,5,4" />
+                                    <Button x:Name="ApplyHostsBlockerBtn" Content="🛡 Hosts Blocker ON" ToolTip="Apply reversible Windows Hosts malware &amp; phishing sinkhole (creates clean backup)" Click="OnApplyHostsBlockerClick" Style="{StaticResource ModernActionButtonStyle}" Padding="10,6" FontSize="11" Margin="0,0,5,4" />
+                                    <Button x:Name="RestoreHostsBackupBtn" Content="↩ Restore Hosts" ToolTip="Restore Windows hosts file cleanly from KIRON backup" Click="OnRestoreHostsBackupClick" Style="{StaticResource ModernActionButtonStyle}" Padding="10,6" FontSize="11" Margin="0,0,5,4" />
+                                    <Button x:Name="InspectClipboardClickFixBtn" Content="📋 ClickFix Check" ToolTip="Inspect Windows clipboard for ClickFix / Fake CAPTCHA PowerShell or MSHTA hijacks" Click="OnInspectClipboardClickFixClick" Style="{StaticResource ModernActionButtonStyle}" Padding="10,6" FontSize="11" Margin="0,0,5,4" />
+                                    <Button x:Name="InspectOutboundNetworkBtn" Content="📡 Live Connections" ToolTip="Inspect active outbound TCP connections mapped to processes" Click="OnInspectOutboundNetworkClick" Style="{StaticResource ModernActionButtonStyle}" Padding="10,6" FontSize="11" Margin="0,0,5,4" />
+                                    <Button x:Name="BlockOutboundAppBtn" Content="🚫 Block Outbound App" ToolTip="Create a Windows Firewall outbound block rule for an unsigned executable" Click="OnBlockOutboundAppClick" Style="{StaticResource ModernActionButtonStyle}" Padding="10,6" FontSize="11" Margin="0,0,5,4" />
+                                    <Button x:Name="RunHomeWifiAuditBtn" Content="📶 Wi-Fi &amp; Router Audit" ToolTip="Detect default gateway, ARP LAN devices, and risky exposed ports (21/23/445/3389)" Click="OnRunHomeWifiAuditClick" Style="{StaticResource ModernActionButtonStyle}" Padding="10,6" FontSize="11" Margin="0,0,0,4" />
+                                </WrapPanel>
 
-                                <!-- Exclusions, Defender, Firewall, Canary Ransomware Shield, Process/Persistence Guard, Privacy & 3-Pass DoD Shredder -->
+                                <!-- Active Protection, Auto-Neutralize, USB Vaccine, Canary Shield, Hardening, Process/Persistence, Privacy, Shredder & Temp Cleaner -->
                                 <WrapPanel x:Name="ExclusionsAndFirewallSubToolbar" Orientation="Horizontal" Visibility="Collapsed">
-                                    <Button x:Name="AddCustomExclusionBtn" Content="➕ Exclusion" ToolTip="Add a trusted folder or file to KIRON PROHORI Exclusions" Click="OnAddCustomExclusionClick" Style="{StaticResource PrimaryFluentCtaButtonStyle}" Padding="10,6" FontSize="11" Margin="0,0,5,4" />
-                                    <Button x:Name="NavDefenderBtn" Content="🛡 Defender" Click="OnRefreshWindowsSecurityClick" Style="{StaticResource ModernActionButtonStyle}" Padding="10,6" FontSize="11" Margin="0,0,5,4" />
-                                    <Button x:Name="NavFirewallBtn" Content="🔥 Firewall" Click="OnFirewallViewClick" Style="{StaticResource ModernActionButtonStyle}" Padding="10,6" FontSize="11" Margin="0,0,5,4" />
-                                    <Button x:Name="NavRansomwareShieldBtn" Content="🔒 Ransomware &amp; Canary" Click="OnRansomwareShieldViewClick" Style="{StaticResource ModernActionButtonStyle}" Padding="10,6" FontSize="11" Margin="0,0,5,4" />
-                                    <Button x:Name="DeployVerifyCanaryBtn" Content="🐤 Verify Canaries" ToolTip="Deploy and cryptographically verify hidden Canary Trap decoys" Click="OnDeployAndVerifyCanaryClick" Style="{StaticResource ModernActionButtonStyle}" Padding="10,6" FontSize="11" Margin="0,0,5,4" />
+                                    <Button x:Name="AutoNeutralizeToggleBtn" Content="⚔ Auto-Neutralize: ON" ToolTip="Toggle automatic Kill &amp; Quarantine on confirmed malware/EICAR/USB threats (OS binaries always protected)" Click="OnToggleAutoNeutralizeClick" Style="{StaticResource PrimaryFluentCtaButtonStyle}" Padding="10,6" FontSize="11" Margin="0,0,5,4" />
+                                    <Button x:Name="VaccinateUsbBtn" Content="💉 Vaccinate USB" ToolTip="Create read-only autorun.inf guard folder on removable USB drive" Click="OnVaccinateUsbDriveClick" Style="{StaticResource ModernActionButtonStyle}" Padding="10,6" FontSize="11" Margin="0,0,5,4" />
+                                    <Button x:Name="GamingSilentModeBtn" Content="🎮 Gaming/Silent: AUTO" ToolTip="Suppress non-critical popups and lower CPU priority when fullscreen apps/games run" Click="OnToggleGamingSilentModeClick" Style="{StaticResource ModernActionButtonStyle}" Padding="10,6" FontSize="11" Margin="0,0,5,4" />
+                                    <Button x:Name="DeployVerifyCanaryBtn" Content="🐤 Canary Shield" ToolTip="Deploy and cryptographically verify hidden Canary Trap decoys" Click="OnDeployAndVerifyCanaryClick" Style="{StaticResource ModernActionButtonStyle}" Padding="10,6" FontSize="11" Margin="0,0,5,4" />
                                     <Button x:Name="RunHarmlessRansomSimBtn" Content="🧪 Ransom Sim" ToolTip="Run harmless sandbox ransomware simulation without touching user files" Click="OnRunHarmlessRansomwareSimulationClick" Style="{StaticResource ModernActionButtonStyle}" Padding="10,6" FontSize="11" Margin="0,0,5,4" />
                                     <Button x:Name="InspectLiveProcessesBtn" Content="🧠 Process Guard" ToolTip="Inspect live processes for unsigned %TEMP% binaries &amp; parent-child anomalies" Click="OnInspectLiveProcessesClick" Style="{StaticResource ModernActionButtonStyle}" Padding="10,6" FontSize="11" Margin="0,0,5,4" />
-                                    <Button x:Name="AuditPersistenceBtn" Content="🗝 Persistence Cleaner" ToolTip="Audit HKCU/HKLM Run/RunOnce, Startup folders, and Scheduled Tasks" Click="OnAuditPersistenceClick" Style="{StaticResource ModernActionButtonStyle}" Padding="10,6" FontSize="11" Margin="0,0,5,4" />
+                                    <Button x:Name="AuditPersistenceBtn" Content="🗝 Startup Cleaner" ToolTip="Audit HKCU/HKLM Run/RunOnce, Startup folders, and Scheduled Tasks" Click="OnAuditPersistenceClick" Style="{StaticResource ModernActionButtonStyle}" Padding="10,6" FontSize="11" Margin="0,0,5,4" />
                                     <Button x:Name="NavPrivacyProtectionBtn" Content="📷 Cam/Mic Live" Click="OnPrivacyProtectionViewClick" Style="{StaticResource ModernActionButtonStyle}" Padding="10,6" FontSize="11" Margin="0,0,5,4" />
+                                    <Button x:Name="SystemHardeningAuditBtn" Content="🔐 Hardening Audit" ToolTip="Audit Windows Explorer hidden extensions, AutoRun, Defender coexistence, and UAC" Click="OnRunSystemHardeningAuditClick" Style="{StaticResource ModernActionButtonStyle}" Padding="10,6" FontSize="11" Margin="0,0,5,4" />
+                                    <Button x:Name="SafeTempCleanupBtn" Content="🧹 Safe Temp Clean" ToolTip="Preview and clean safe temporary/cache files without touching user documents" Click="OnRunSafeTempCleanupClick" Style="{StaticResource ModernActionButtonStyle}" Padding="10,6" FontSize="11" Margin="0,0,5,4" />
                                     <Button x:Name="ShredFileDodBtn" Content="🗑 3-Pass Shredder" ToolTip="Permanently shred a file using 3-pass DoD 5220.22-M overwrite (0x00 / 0xFF / CSPRNG)" Click="OnShredFileDod3PassClick" Style="{StaticResource ModernActionButtonStyle}" Padding="10,6" FontSize="11" Margin="0,0,5,4" />
+                                    <Button x:Name="AddCustomExclusionBtn" Content="➕ Exclusion" ToolTip="Add a trusted folder or file to KIRON PROHORI Exclusions" Click="OnAddCustomExclusionClick" Style="{StaticResource ModernActionButtonStyle}" Padding="10,6" FontSize="11" Margin="0,0,5,4" />
+                                    <Button x:Name="NavDefenderBtn" Content="🛡 Defender" Click="OnRefreshWindowsSecurityClick" Style="{StaticResource ModernActionButtonStyle}" Padding="10,6" FontSize="11" Margin="0,0,5,4" />
+                                    <Button x:Name="NavFirewallBtn" Content="🔥 Firewall" Click="OnFirewallViewClick" Style="{StaticResource ModernActionButtonStyle}" Padding="10,6" FontSize="11" Margin="0,0,5,4" />
+                                    <Button x:Name="NavRansomwareShieldBtn" Content="🔒 Ransomware Log" Click="OnRansomwareShieldViewClick" Style="{StaticResource ModernActionButtonStyle}" Padding="10,6" FontSize="11" Margin="0,0,5,4" />
                                     <Button x:Name="LaunchDefenderOfflineRootkitBtn" Content="🧰 Defender Offline" ToolTip="Launch Windows Defender Offline Scan for deep kernel/rootkit removal" Click="OnLaunchDefenderOfflineScanClick" Style="{StaticResource ModernActionButtonStyle}" Padding="10,6" FontSize="11" Margin="0,0,0,4" />
                                 </WrapPanel>
 

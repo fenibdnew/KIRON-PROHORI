@@ -51,6 +51,10 @@ public partial class MainWindow : Window
     private readonly WindowsPersistenceAuditor _persistenceAuditor;
     private readonly ProcessNetworkConnectionMapper _networkMapper;
     private readonly HomeWifiAndRouterAuditor _wifiAuditor;
+    private readonly AutoNeutralizeGuard _autoNeutralizeGuard;
+    private readonly WindowsHostsMalwareBlocker _hostsBlocker;
+    private readonly SystemSecurityHardeningAuditor _hardeningAuditor;
+    private bool _gamingSilentModeEnabled;
 
     private readonly string _localAppDataDir;
     private readonly string _uiPreferencesFilePath;
@@ -134,6 +138,9 @@ public partial class MainWindow : Window
         _persistenceAuditor = new WindowsPersistenceAuditor();
         _networkMapper = new ProcessNetworkConnectionMapper();
         _wifiAuditor = new HomeWifiAndRouterAuditor();
+        _autoNeutralizeGuard = new AutoNeutralizeGuard();
+        _hostsBlocker = new WindowsHostsMalwareBlocker();
+        _hardeningAuditor = new SystemSecurityHardeningAuditor();
 
         LoadLocalUiPreferences();
         ApplyThemePalette();
@@ -901,6 +908,18 @@ public partial class MainWindow : Window
         if (DashCardQuarantineBadge != null)
         {
             DashCardQuarantineBadge.Text = $"{_currentQuarantineItems.Count} ISOLATED";
+        }
+        if (QuickShieldFileGuardStatus != null)
+        {
+            QuickShieldFileGuardStatus.Text = _realTimeMonitor.IsMonitoringActive ? "ACTIVE · ON" : "PAUSED";
+            QuickShieldFileGuardStatus.Foreground = CreateBrush(_realTimeMonitor.IsMonitoringActive ? "#10B981" : "#F59E0B");
+        }
+        if (QuickShieldRansomGuardStatus != null)
+        {
+            QuickShieldRansomGuardStatus.Text = _ransomwareShield.IsShieldEnabled
+                ? $"CANARY · {_ransomwareShield.DeployedCanaryCount} ARMED"
+                : "PAUSED";
+            QuickShieldRansomGuardStatus.Foreground = CreateBrush(_ransomwareShield.IsShieldEnabled ? "#10B981" : "#F59E0B");
         }
     }
 
@@ -2287,6 +2306,315 @@ public partial class MainWindow : Window
         {
             System.Windows.MessageBox.Show(ex.Message, "KIRON PROHORI — Shredder Error", MessageBoxButton.OK, MessageBoxImage.Error);
         }
+    }
+
+    private void OnActiveProtectionTabClick(object sender, RoutedEventArgs e)
+    {
+        ShowActiveWorkspaceView(showScannerInspector: true, isExclusionsFirewallTab: true);
+        CurrentSectionTitle.Text = "Active Protection & Internet Security (v2.0)";
+        RightPanelHeaderText.Text = "ACTIVE SHIELDS, AUTO-NEUTRALIZE, USB VACCINE & HOSTS BLOCKER";
+        QuarantineListBox.Items.Clear();
+
+        var hostsStatus = _hostsBlocker.GetStatus();
+        var gamingState = GamingSilentEcoDetector.EvaluateAndApply(_performanceGuard, _gamingSilentModeEnabled);
+        QuarantineListBox.Items.Add($"[AUTO-NEUTRALIZE] {(_autoNeutralizeGuard.IsAutoNeutralizeEnabled ? "ENABLED (Auto-Quarantine Confirmed Malware/USB — OS Binaries Always Protected)" : "MANUAL REVIEW")}");
+        QuarantineListBox.Items.Add($"[REAL-TIME FILE GUARD] {(_realTimeMonitor.IsMonitoringActive ? "ACTIVE" : "READY")} | Monitored Folders: Downloads, %TEMP%, Desktop, Startup");
+        QuarantineListBox.Items.Add($"[RANSOMWARE CANARY] Shield: {(_ransomwareShield.IsShieldEnabled ? "ENABLED" : "PAUSED")} | Armed Decoys: {_ransomwareShield.DeployedCanaryCount}");
+        QuarantineListBox.Items.Add($"[HOSTS BLOCKER] {hostsStatus.Summary}");
+        QuarantineListBox.Items.Add($"[GAMING / SILENT ECO] {gamingState.ActiveStatusSummary}");
+        QuarantineListBox.Items.Add("─────────────────────────────────────────────────────────────────────");
+        QuarantineListBox.Items.Add("Use the toolbar above for Auto-Neutralize, USB Vaccine, Canary Shield, Hosts Blocker, ClickFix Check, Live Connections, and Firewall Companion.");
+        StatusFooterText.Text = "Active Protection & Internet Security Hub ready.";
+    }
+
+    private void OnDragDropZoneDragOver(object sender, System.Windows.DragEventArgs e)
+    {
+        if (e.Data.GetDataPresent(System.Windows.DataFormats.FileDrop))
+        {
+            e.Effects = System.Windows.DragDropEffects.Copy;
+        }
+        else
+        {
+            e.Effects = System.Windows.DragDropEffects.None;
+        }
+        e.Handled = true;
+    }
+
+    private async void OnDragDropZoneDrop(object sender, System.Windows.DragEventArgs e)
+    {
+        if (!e.Data.GetDataPresent(System.Windows.DataFormats.FileDrop)) return;
+        if (e.Data.GetData(System.Windows.DataFormats.FileDrop) is not string[] droppedPaths || droppedPaths.Length == 0)
+        {
+            return;
+        }
+
+        string targetPath = droppedPaths[0];
+        if (DragDropStatusText != null)
+        {
+            DragDropStatusText.Text = $"Scanning dropped target: {Path.GetFileName(targetPath)}...";
+        }
+
+        ShowActiveWorkspaceView(showScannerInspector: true, isScanTab: true);
+        CurrentSectionTitle.Text = $"Drag & Drop Scan — {Path.GetFileName(targetPath)}";
+        FindingsListBox.Items.Clear();
+        _currentFindings.Clear();
+
+        try
+        {
+            ScanReport report;
+            if (Directory.Exists(targetPath))
+            {
+                report = await _scanPipeline.ScanDirectoriesAsync(ScanType.CustomFolderScan, new[] { targetPath }, cancellationToken: _appShutdownCts.Token);
+            }
+            else if (File.Exists(targetPath))
+            {
+                report = await _scanPipeline.ScanSingleFileAsync(targetPath, _appShutdownCts.Token);
+            }
+            else
+            {
+                return;
+            }
+
+            foreach (var f in report.Findings)
+            {
+                _currentFindings.Add(f);
+                RenderFindingInList(f);
+                if (_autoNeutralizeGuard.IsAutoNeutralizeEnabled && f.Verdict == DetectionVerdict.ConfirmedDetection)
+                {
+                    var res = await _autoNeutralizeGuard.TryNeutralizeThreatAsync(f, _quarantineManager, true, _appShutdownCts.Token);
+                    FindingsListBox.Items.Add($"  ↳ [AUTO-NEUTRALIZED] {res.Summary}");
+                }
+            }
+
+            if (report.Findings.Count == 0)
+            {
+                FindingsListBox.Items.Add($"[CLEAN] Scanned {report.FilesScanned} file(s) from '{targetPath}' — 0 threats detected.");
+            }
+
+            UpdateHeroProtectionBannerState();
+            StatusFooterText.Text = $"Drag & Drop scan finished: {report.FilesScanned} file(s), {report.Findings.Count} finding(s).";
+        }
+        catch (Exception ex)
+        {
+            StatusFooterText.Text = $"Drag & Drop scan error: {ex.Message}";
+        }
+    }
+
+    private void OnToggleAutoNeutralizeClick(object sender, RoutedEventArgs e)
+    {
+        _autoNeutralizeGuard.IsAutoNeutralizeEnabled = !_autoNeutralizeGuard.IsAutoNeutralizeEnabled;
+        if (AutoNeutralizeToggleBtn != null)
+        {
+            AutoNeutralizeToggleBtn.Content = _autoNeutralizeGuard.IsAutoNeutralizeEnabled
+                ? "⚔ Auto-Neutralize: ON"
+                : "⚔ Auto-Neutralize: OFF";
+        }
+        StatusFooterText.Text = _autoNeutralizeGuard.IsAutoNeutralizeEnabled
+            ? "Auto-Neutralize ENABLED: Confirmed malware/EICAR/USB threats auto-quarantine cleanly (Windows OS binaries strictly protected)."
+            : "Auto-Neutralize OFF: All detections will wait for manual user review.";
+    }
+
+    private void OnVaccinateUsbDriveClick(object sender, RoutedEventArgs e)
+    {
+        var removableDrives = DriveInfo.GetDrives()
+            .Where(d => d.DriveType == DriveType.Removable && d.IsReady)
+            .ToList();
+
+        if (removableDrives.Count == 0)
+        {
+            System.Windows.MessageBox.Show(
+                "No removable USB drive is currently connected.\n\nInsert a USB flash drive and click 'Vaccinate USB' to create a protected read-only autorun.inf guard folder.",
+                "KIRON PROHORI — USB Vaccine",
+                MessageBoxButton.OK,
+                MessageBoxImage.Information);
+            return;
+        }
+
+        var results = new List<string>();
+        foreach (var drive in removableDrives)
+        {
+            try
+            {
+                var res = UsbAutoHealAndVaccineGuard.VaccinateUsbDrive(drive.RootDirectory.FullName);
+                results.Add(res.Summary);
+            }
+            catch (Exception ex)
+            {
+                results.Add($"Drive {drive.Name}: {ex.Message}");
+            }
+        }
+
+        ShowActiveWorkspaceView(showScannerInspector: true, isExclusionsFirewallTab: true);
+        CurrentSectionTitle.Text = "USB Auto-Heal & USB Vaccine";
+        QuarantineListBox.Items.Clear();
+        foreach (var line in results) QuarantineListBox.Items.Add(line);
+        StatusFooterText.Text = $"USB Vaccine processed {removableDrives.Count} removable drive(s).";
+    }
+
+    private async void OnApplyHostsBlockerClick(object sender, RoutedEventArgs e)
+    {
+        var confirm = System.Windows.MessageBox.Show(
+            $"Apply KIRON PROHORI v2.0 Reversible Malware & Phishing Hosts Blocker?\n\nTarget: {_hostsBlocker.HostsFilePath}\nBackup: {_hostsBlocker.BackupFilePath}\n\nExisting user hosts entries are preserved and can be restored in one click.",
+            "KIRON PROHORI — Windows Hosts Blocker",
+            MessageBoxButton.YesNo,
+            MessageBoxImage.Question);
+        if (confirm != MessageBoxResult.Yes) return;
+
+        try
+        {
+            var status = await _hostsBlocker.ApplyMalwareBlockListAsync(userConfirmed: true, cancellationToken: _appShutdownCts.Token);
+            System.Windows.MessageBox.Show(status.Summary, "KIRON PROHORI — Hosts Blocker Active", MessageBoxButton.OK, MessageBoxImage.Information);
+            StatusFooterText.Text = status.Summary;
+        }
+        catch (Exception ex)
+        {
+            System.Windows.MessageBox.Show(
+                $"Run KIRON PROHORI as Administrator to update the system hosts file.\n\nDetails: {ex.Message}",
+                "KIRON PROHORI — Hosts Blocker",
+                MessageBoxButton.OK,
+                MessageBoxImage.Warning);
+        }
+    }
+
+    private async void OnRestoreHostsBackupClick(object sender, RoutedEventArgs e)
+    {
+        try
+        {
+            var status = await _hostsBlocker.RemoveManagedBlockOrRestoreAsync(restoreOriginalBackup: true, cancellationToken: _appShutdownCts.Token);
+            System.Windows.MessageBox.Show(status.Summary, "KIRON PROHORI — Hosts Restored", MessageBoxButton.OK, MessageBoxImage.Information);
+            StatusFooterText.Text = status.Summary;
+        }
+        catch (Exception ex)
+        {
+            System.Windows.MessageBox.Show($"Could not restore hosts file: {ex.Message}", "KIRON PROHORI — Hosts Blocker", MessageBoxButton.OK, MessageBoxImage.Warning);
+        }
+    }
+
+    private void OnInspectClipboardClickFixClick(object sender, RoutedEventArgs e)
+    {
+        ShowActiveWorkspaceView(showScannerInspector: true, isWebDownloadTab: true);
+        CurrentSectionTitle.Text = "Clipboard & ClickFix Attack Guard";
+        RightPanelHeaderText.Text = "CLIPBOARD CLICKFIX / PASTE-JACKING INSPECTION";
+        QuarantineListBox.Items.Clear();
+
+        string clipText = string.Empty;
+        try
+        {
+            if (System.Windows.Clipboard.ContainsText())
+            {
+                clipText = System.Windows.Clipboard.GetText();
+            }
+        }
+        catch
+        {
+            // Clipboard unavailable
+        }
+
+        var assessment = ClipboardClickFixGuard.InspectClipboardText(clipText);
+        QuarantineListBox.Items.Add($"Verdict: {assessment.Severity} (Risk {assessment.RiskScore0To100}/100) | Category: {assessment.Category}");
+        QuarantineListBox.Items.Add(assessment.Explanation);
+        if (assessment.IsSuspicious)
+        {
+            QuarantineListBox.Items.Add($"Matched Indicator: {assessment.MatchedIndicator}");
+            var clearConfirm = System.Windows.MessageBox.Show(
+                $"CRITICAL CLICKFIX CLIPBOARD THREAT DETECTED!\n\n{assessment.Explanation}\n\nMatched: {assessment.MatchedIndicator}\n\nClear your clipboard safely now?",
+                "KIRON PROHORI — ClickFix Attack Blocked",
+                MessageBoxButton.YesNo,
+                MessageBoxImage.Warning);
+            if (clearConfirm == MessageBoxResult.Yes)
+            {
+                try { System.Windows.Clipboard.Clear(); } catch { }
+                QuarantineListBox.Items.Add("[ACTION TAKEN] Malicious clipboard payload cleared safely.");
+            }
+        }
+        StatusFooterText.Text = $"Clipboard ClickFix check: {assessment.Severity}.";
+    }
+
+    private void OnToggleGamingSilentModeClick(object sender, RoutedEventArgs e)
+    {
+        _gamingSilentModeEnabled = !_gamingSilentModeEnabled;
+        var state = GamingSilentEcoDetector.EvaluateAndApply(_performanceGuard, _gamingSilentModeEnabled);
+        if (GamingSilentModeBtn != null)
+        {
+            GamingSilentModeBtn.Content = _gamingSilentModeEnabled ? "🎮 Gaming/Silent: ON" : "🎮 Gaming/Silent: AUTO";
+        }
+        UpdateEcoPowerModeBadgeAndLabels();
+        StatusFooterText.Text = state.ActiveStatusSummary;
+    }
+
+    private void OnRunSystemHardeningAuditClick(object sender, RoutedEventArgs e)
+    {
+        ShowActiveWorkspaceView(showScannerInspector: true, isExclusionsFirewallTab: true);
+        CurrentSectionTitle.Text = "Windows System Security Hardening Auditor";
+        RightPanelHeaderText.Text = "WINDOWS HARDENING CHECKS (FILE EXTENSIONS, AUTORUN, DEFENDER, UAC)";
+        QuarantineListBox.Items.Clear();
+
+        var checks = _hardeningAuditor.RunHardeningAudit(_windowsSecurityMonitor);
+        int unhardened = checks.Count(c => !c.IsHardened);
+        QuarantineListBox.Items.Add($"Completed {checks.Count} hardening check(s) | Hardened: {checks.Count - unhardened} | Needs Attention: {unhardened}");
+        QuarantineListBox.Items.Add("─────────────────────────────────────────────────────────────────────");
+
+        foreach (var c in checks)
+        {
+            QuarantineListBox.Items.Add($"[{(c.IsHardened ? "SAFE" : c.Severity)}] {c.Title} => {c.CurrentValue}");
+            QuarantineListBox.Items.Add($"   ↳ {c.Recommendation}");
+        }
+
+        if (checks.Any(c => !c.IsHardened && c.SupportsOneClickSafeHardening))
+        {
+            var apply = System.Windows.MessageBox.Show(
+                "One or more safe user-profile settings (Show Known File Extensions / Disable HKCU USB AutoRun) can be hardened safely right now.\n\nApply safe user hardening now?",
+                "KIRON PROHORI — Safe Windows Hardening",
+                MessageBoxButton.YesNo,
+                MessageBoxImage.Question);
+            if (apply == MessageBoxResult.Yes)
+            {
+                var (ok, summary) = SystemSecurityHardeningAuditor.ApplySafeUserHardening();
+                QuarantineListBox.Items.Add($"[HARDENING RESULT] Applied={ok}: {summary}");
+                StatusFooterText.Text = summary;
+                return;
+            }
+        }
+
+        StatusFooterText.Text = $"System Hardening Audit completed ({checks.Count - unhardened}/{checks.Count} hardened).";
+    }
+
+    private void OnRunSafeTempCleanupClick(object sender, RoutedEventArgs e)
+    {
+        ShowActiveWorkspaceView(showScannerInspector: true, isExclusionsFirewallTab: true);
+        CurrentSectionTitle.Text = "Safe Temporary Files Cleaner (Zero User Documents Touched)";
+        RightPanelHeaderText.Text = "PREVIEWABLE SAFE TEMP CLEANUP (PRESERVES PASSWORDS & DOCUMENTS)";
+        QuarantineListBox.Items.Clear();
+
+        var preview = _cleanupInspector.BuildSafeTempCleanupPreview();
+        double mb = Math.Round(preview.ReclaimableBytes / (1024.0 * 1024.0), 2);
+        QuarantineListBox.Items.Add($"Target Directory: {preview.TargetTempDirectory}");
+        QuarantineListBox.Items.Add($"Safe Candidate Files: {preview.CandidateTempFileCount} ({mb:F2} MB reclaimable)");
+        QuarantineListBox.Items.Add("Guarantee: Browser passwords, cookies, bookmarks, and personal documents are strictly excluded.");
+        QuarantineListBox.Items.Add("─────────────────────────────────────────────────────────────────────");
+
+        foreach (var sample in preview.SampleCandidatePaths)
+        {
+            QuarantineListBox.Items.Add($"[TEMP CANDIDATE] {sample}");
+        }
+
+        if (preview.CandidateTempFileCount > 0)
+        {
+            var confirm = System.Windows.MessageBox.Show(
+                $"Safely clean {preview.SampleCandidatePaths.Count} previewed temporary file(s) from %TEMP%?\n\nBrowser passwords, cookies, and personal documents will NOT be touched.",
+                "KIRON PROHORI — Confirm Safe Temp Cleanup",
+                MessageBoxButton.YesNo,
+                MessageBoxImage.Question);
+            if (confirm == MessageBoxResult.Yes)
+            {
+                int cleaned = _cleanupInspector.ExecuteUserApprovedTempCleanup(preview.SampleCandidatePaths, userApproved: true);
+                QuarantineListBox.Items.Add($"[CLEANED] Removed {cleaned} temporary file(s) safely.");
+                StatusFooterText.Text = $"Safe Temp Cleaner removed {cleaned} temporary file(s).";
+                return;
+            }
+        }
+
+        StatusFooterText.Text = $"Safe Temp Cleanup preview complete: {preview.CandidateTempFileCount} candidate file(s) ({mb:F2} MB).";
     }
 
     private static System.Windows.Media.Color ParseWpfColor(string hex) =>

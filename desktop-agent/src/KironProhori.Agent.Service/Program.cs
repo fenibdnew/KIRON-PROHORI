@@ -62,6 +62,9 @@ public static class Program
                 services.AddSingleton<WindowsPersistenceAuditor>();
                 services.AddSingleton<LiveRunningProcessGuard>();
                 services.AddSingleton<HomeWifiAndRouterAuditor>();
+                services.AddSingleton<AutoNeutralizeGuard>();
+                services.AddSingleton<WindowsHostsMalwareBlocker>();
+                services.AddSingleton<SystemSecurityHardeningAuditor>();
                 services.AddSingleton<NativeMessagingDownloadGuard>();
                 services.AddSingleton<SecureUpdateManager>();
                 services.AddSingleton<ScheduledScanCoordinator>();
@@ -169,6 +172,11 @@ public sealed class KironProhoriBackgroundWorker : BackgroundService
         // 5. Run Local Named Pipe IPC loop for Desktop UI and Native Messaging Host status synchronization
         Task ipcTask = RunLocalNamedPipeServerLoopAsync(stoppingToken);
 
+        var knownRemovableDrives = DriveInfo.GetDrives()
+            .Where(d => d.DriveType == DriveType.Removable && d.IsReady)
+            .Select(d => d.RootDirectory.FullName)
+            .ToHashSet(StringComparer.OrdinalIgnoreCase);
+
         try
         {
             while (!stoppingToken.IsCancellationRequested)
@@ -178,7 +186,35 @@ public sealed class KironProhoriBackgroundWorker : BackgroundService
                 {
                     _logger.LogWarning("CRITICAL Canary Ransomware Alert: {Explanation}", alert.Explanation);
                 }
-                await Task.Delay(TimeSpan.FromSeconds(30), stoppingToken).ConfigureAwait(false);
+
+                // Live USB drive insertion monitoring & automatic USB Auto-Heal scan
+                try
+                {
+                    var currentDrives = DriveInfo.GetDrives()
+                        .Where(d => d.DriveType == DriveType.Removable && d.IsReady)
+                        .Select(d => d.RootDirectory.FullName)
+                        .ToHashSet(StringComparer.OrdinalIgnoreCase);
+
+                    foreach (string newUsbRoot in currentDrives.Except(knownRemovableDrives, StringComparer.OrdinalIgnoreCase))
+                    {
+                        _logger.LogInformation("USB drive inserted ({Drive}) — starting automatic USB Auto-Heal scan.", newUsbRoot);
+                        var usbReport = await UsbAutoHealAndVaccineGuard.ScanAndAutoHealUsbDriveAsync(
+                            newUsbRoot,
+                            _scanPipeline,
+                            _quarantineManager,
+                            autoQuarantineThreats: true,
+                            cancellationToken: stoppingToken).ConfigureAwait(false);
+                        _logger.LogInformation("USB Auto-Heal complete: {Summary}", usbReport.Summary);
+                    }
+
+                    knownRemovableDrives = currentDrives;
+                }
+                catch (Exception usbEx)
+                {
+                    _logger.LogWarning(usbEx, "Non-fatal USB drive monitor check error.");
+                }
+
+                await Task.Delay(TimeSpan.FromSeconds(15), stoppingToken).ConfigureAwait(false);
             }
         }
         catch (OperationCanceledException)
@@ -275,6 +311,7 @@ public sealed class KironProhoriBackgroundWorker : BackgroundService
                 zeroSystemModificationsGuaranteed = defenderSnapshot.ZeroSystemModificationsGuaranteed
             },
             realTimeMonitoringActive = _realTimeMonitor.IsMonitoringActive,
+            canaryDecoysArmed = _ransomwareShield.DeployedCanaryCount,
             monitoredDirectories = RealTimeFileProtectionMonitor.GetDefaultWatchedDirectories(),
             quarantinedCount = entries.Count(e => !e.IsRestored),
             exclusionsCount = _exclusionManager.GetExclusions().Count,
