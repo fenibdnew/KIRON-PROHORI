@@ -176,6 +176,23 @@ public sealed class YaraStyleRuleEngine : IScanEngine
             return null;
         }
 
+        return EvaluateBufferSynchronously(
+            filePath,
+            fileSizeBytes,
+            precomputedSha256Hex,
+            buffer,
+            bytesRead,
+            cancellationToken);
+    }
+
+    private ScanFinding? EvaluateBufferSynchronously(
+        string filePath,
+        long fileSizeBytes,
+        string precomputedSha256Hex,
+        byte[] buffer,
+        int bytesRead,
+        CancellationToken cancellationToken)
+    {
         string fileName = Path.GetFileName(filePath);
         string ext = Path.GetExtension(fileName);
         ReadOnlySpan<byte> slice = buffer.AsSpan(0, bytesRead);

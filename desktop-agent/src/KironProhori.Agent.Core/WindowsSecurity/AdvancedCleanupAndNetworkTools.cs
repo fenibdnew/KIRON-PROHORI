@@ -1253,11 +1253,16 @@ public static class SecureFileShredder
             int toWrite = (int)Math.Min(buffer.Length, remaining);
             if (useRandomPerChunk)
             {
-                RandomNumberGenerator.Fill(buffer.AsSpan(0, toWrite));
+                FillRandomChunk(buffer, toWrite);
             }
             await fs.WriteAsync(buffer.AsMemory(0, toWrite), cancellationToken).ConfigureAwait(false);
             remaining -= toWrite;
         }
         fs.Flush(flushToDisk: true);
+    }
+
+    private static void FillRandomChunk(byte[] buffer, int count)
+    {
+        RandomNumberGenerator.Fill(buffer.AsSpan(0, count));
     }
 }
