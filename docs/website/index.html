@@ -156,6 +156,17 @@
     .kp-emblem-shadow {
       filter: drop-shadow(0 6px 14px rgba(16, 185, 129, 0.28));
     }
+    .verify-badge-chip {
+      display: inline-flex;
+      align-items: center;
+      padding: 4px 10px;
+      border-radius: 6px;
+      border: 1px solid rgba(52, 211, 153, 0.45);
+      background: rgba(16, 185, 129, 0.16);
+      color: #34D399;
+      font-size: 11px;
+      font-weight: 700;
+    }
   </style>
 </head>
 <body class="min-h-screen flex flex-col selection:bg-[#006A4E] selection:text-white">
@@ -206,6 +217,7 @@
         <a href="#release-notes" class="rounded-lg px-2.5 py-1.5 text-[#0F172A] hover:bg-[#E6F4EF] hover:text-[#006A4E]">Release Notes</a>
         <a href="#privacy-policy" class="rounded-lg px-2.5 py-1.5 text-[#0F172A] hover:bg-[#E6F4EF] hover:text-[#006A4E]">Privacy Policy</a>
         <a href="#license" class="rounded-lg px-2.5 py-1.5 text-[#0F172A] hover:bg-[#E6F4EF] hover:text-[#006A4E]">License</a>
+        <a href="#verify" class="rounded-lg px-2.5 py-1.5 text-[#006A4E] border border-[#006A4E]/30 bg-[#E6F4EF]/70 hover:bg-[#E6F4EF]">Verify QR</a>
         <a href="#about" class="rounded-lg px-2.5 py-1.5 text-[#0F172A] hover:bg-[#E6F4EF] hover:text-[#006A4E]">About</a>
         <a href="#contact-security" class="rounded-lg px-2.5 py-1.5 text-[#0F172A] hover:bg-[#E6F4EF] hover:text-[#006A4E]">Contact &amp; Security</a>
       </nav>
@@ -491,6 +503,116 @@
       </section>
     </div>
 
+    <!-- PUBLIC ZERO-SERVER QR CERTIFICATE VERIFIER (#verify) -->
+    <section id="verify" class="rounded-2xl border border-[#1E2D4A] bg-[#080D1A] p-6 sm:p-8 space-y-5 text-slate-100">
+      <div class="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2 border-b border-[#1E2D4A] pb-4">
+        <div>
+          <div class="mono text-xs font-bold text-emerald-400">ZERO-SERVER CRYPTOGRAPHIC VERIFIER</div>
+          <h2 class="text-xl font-extrabold text-white">Verify Digital Magic Certificate &amp; Streak QR</h2>
+        </div>
+        <div class="mono text-[11px] text-slate-400">
+          HMAC-SHA256 Integrity · AES-256-GCM Owner PIN Vault · 100% Local
+        </div>
+      </div>
+
+      <form id="verify-manual-form" class="flex flex-col sm:flex-row gap-2.5 text-xs">
+        <label for="verify-url-input" class="sr-only">Certificate verification link</label>
+        <input
+          id="verify-url-input"
+          type="text"
+          placeholder="Paste a KIRON PROHORI #verify?p=...&amp;s=... certificate link to verify offline"
+          class="flex-1 rounded-lg border border-[#243656] bg-[#0D1628] px-3.5 py-2.5 mono text-xs text-slate-100 placeholder:text-slate-500 focus:border-emerald-500 focus:outline-none"
+        />
+        <button
+          type="submit"
+          class="rounded-lg bg-[#006A4E] px-5 py-2.5 font-bold text-white hover:bg-[#059669] transition-colors shrink-0"
+        >
+          Verify Certificate
+        </button>
+      </form>
+
+      <div id="verify-empty-state" class="rounded-xl border border-[#1E2D4A] bg-[#0D1628] p-4 text-xs text-slate-300">
+        Scan any KIRON PROHORI Digital Protection Certificate QR code or paste its <span class="mono text-emerald-300">#verify?p=...&amp;s=...</span> URL above. Verification runs strictly inside your browser with zero server communication.
+      </div>
+
+      <div id="verify-invalid-card" style="display: none;" class="rounded-xl border-2 border-rose-500 bg-rose-950/40 p-5 space-y-2">
+        <div class="mono text-sm font-extrabold text-rose-400">INVALID / TAMPERED CERTIFICATE</div>
+        <p id="verify-invalid-reason" class="text-xs text-rose-100">Cryptographic integrity signature verification failed.</p>
+      </div>
+
+      <div id="verify-valid-card" style="display: none;" class="space-y-4">
+        <div class="rounded-xl border-2 border-emerald-500 bg-[#0B1320] p-5 space-y-4">
+          <div class="flex flex-wrap items-start justify-between gap-3">
+            <div class="flex items-center gap-3">
+              <img src="./assets/kp-logo-64.png" alt="KP Shield" class="h-11 w-11 shrink-0 kp-emblem-shadow" />
+              <div>
+                <div class="mono text-[10px] font-bold text-emerald-400">VERIFIED AUTHENTIC · DIGITAL PROTECTION CERTIFICATE</div>
+                <div id="verify-holder-name" class="text-xl font-extrabold text-white">—</div>
+                <div id="verify-holder-country" class="text-xs text-slate-400">—</div>
+              </div>
+            </div>
+            <span class="rounded border border-emerald-500/40 bg-emerald-500/15 px-3 py-1 mono text-xs font-bold text-emerald-300">
+              VERIFIED AUTHENTIC
+            </span>
+          </div>
+
+          <div class="grid grid-cols-1 md:grid-cols-2 gap-3 mono text-xs">
+            <div class="rounded-lg border border-[#1E2D4A] bg-[#111C2E] p-3.5 space-y-1">
+              <div class="text-[10px] text-slate-400">AUTO FREE LICENSE ID</div>
+              <div id="verify-license-id" class="text-sm font-bold text-emerald-400">—</div>
+              <div class="text-slate-300">Installed: <span id="verify-install-date">—</span></div>
+            </div>
+
+            <div class="rounded-lg border border-[#1E2D4A] bg-[#111C2E] p-3.5 space-y-1">
+              <div class="text-[10px] text-slate-400">CONTINUOUS PROTECTION STREAK</div>
+              <div id="verify-streak-breakdown" class="text-sm font-bold text-white">—</div>
+              <div id="verify-checkpoints-count" class="text-slate-300">—</div>
+            </div>
+
+            <div class="rounded-lg border border-[#1E2D4A] bg-[#111C2E] p-3.5 flex flex-wrap items-center justify-between gap-2 md:col-span-2 text-slate-300">
+              <span>Masked Mobile: <strong id="verify-masked-mobile" class="text-white">—</strong></span>
+              <span>Masked Machine ID: <strong id="verify-masked-machine" class="text-white">—</strong></span>
+            </div>
+          </div>
+
+          <div class="space-y-1.5">
+            <div class="mono text-[10px] font-bold text-slate-400">EARNED MILESTONE BADGES</div>
+            <div id="verify-badges-list" class="flex flex-wrap gap-2"></div>
+          </div>
+        </div>
+
+        <div class="rounded-xl border border-[#1E2D4A] bg-[#0D1628] p-4 space-y-3 text-xs">
+          <div class="font-bold text-white">Owner-Only Private Details (AES-256-GCM Encrypted)</div>
+          <p class="text-slate-400">
+            Full Mobile Number, Full Address, and Full Machine ID remain locked unless the real owner enters their exact 4–6 digit Owner Privacy PIN locally in this browser.
+          </p>
+          <form id="verify-pin-form" class="flex flex-wrap items-center gap-2">
+            <label for="verify-owner-pin-input" class="sr-only">Owner Privacy PIN</label>
+            <input
+              id="verify-owner-pin-input"
+              type="password"
+              inputmode="numeric"
+              maxlength="6"
+              placeholder="4–6 digit Owner PIN"
+              class="w-48 rounded-lg border border-[#243656] bg-[#080D1A] px-3 py-2 mono tracking-widest text-white focus:border-emerald-500 focus:outline-none"
+            />
+            <button
+              type="submit"
+              class="rounded-lg bg-emerald-600 px-4 py-2 font-bold text-white hover:bg-emerald-500 transition-colors"
+            >
+              Unlock Private Fields
+            </button>
+          </form>
+          <div id="verify-pin-feedback" class="text-[11px] font-semibold text-amber-300"></div>
+          <div id="verify-private-unlocked-box" style="display: none;" class="rounded-lg border border-emerald-500/40 bg-emerald-950/30 p-3.5 mono text-xs text-emerald-100 space-y-1">
+            <div>Full Mobile     : <strong id="verify-unlocked-mobile">—</strong></div>
+            <div>Full Address    : <strong id="verify-unlocked-address">—</strong></div>
+            <div>Full Machine ID : <strong id="verify-unlocked-machine">—</strong></div>
+          </div>
+        </div>
+      </div>
+    </section>
+
   </main>
 
   <footer class="border-t border-[#1E2D4A] bg-[#080D1A] px-4 py-6 text-xs text-slate-400">
@@ -513,5 +635,6 @@
   </footer>
 
   <script src="./app.js"></script>
+  <script src="./verify-cert.js"></script>
 </body>
 </html>

@@ -39,7 +39,12 @@ import {
   Flame,
   History,
   FileCheck,
+  Award,
 } from 'lucide-react';
+import {
+  DigitalCertificateStudio,
+  DigitalCertificateVerifierModal,
+} from './components/DigitalCertificatePanel';
 
 type DesktopTab =
   | 'home'
@@ -49,12 +54,19 @@ type DesktopTab =
   | 'tools'
   | 'settings';
 type Language = 'en' | 'bn';
-type AutoScanSchedule = 'Daily' | 'Weekly' | 'On Idle' | 'USB Auto-Scan';
+type AutoScanSchedule = 'Daily' | 'Weekly' | 'On Idle';
 type UpdateFrequency = '30m ETag' | '1h ETag' | 'Manual';
 type LiveUpdateState =
   | 'Auto-Update Running'
   | 'Up to Date'
   | 'Important Update Available';
+
+function formatPackDateTag(date: Date): string {
+  const y = date.getFullYear();
+  const m = String(date.getMonth() + 1).padStart(2, '0');
+  const d = String(date.getDate()).padStart(2, '0');
+  return `${y}.${m}.${d}`;
+}
 
 interface ThreatUpdatePackRecord {
   id: string;
@@ -151,16 +163,16 @@ export default function App() {
   const [lang, setLang] = useState<Language>('en');
   const [activeTab, setActiveTab] = useState<DesktopTab>('home');
 
-  // Core Shield Toggles
+  // Core Protection Shields (7 real shields) + separate Modes
   const [fileGuardOn, setFileGuardOn] = useState(true);
   const [webShieldOn, setWebShieldOn] = useState(true);
   const [firewallOn, setFirewallOn] = useState(true);
   const [ransomwareOn, setRansomwareOn] = useState(true);
-  const [autoFixOn, setAutoFixOn] = useState(true);
   const [usbVaccineOn, setUsbVaccineOn] = useState(true);
   const [safeDnsOn, setSafeDnsOn] = useState(true);
   const [clipboardGuardOn, setClipboardGuardOn] = useState(true);
   const [gamingModeOn, setGamingModeOn] = useState(false);
+  const [protectionPaused, setProtectionPaused] = useState(false);
 
   // Scan & Schedule State
   const [autoScanSchedule, setAutoScanSchedule] =
@@ -172,44 +184,44 @@ export default function App() {
   const [updateBannerMessage, setUpdateBannerMessage] = useState(
     'System is Up to Date (Auto-Update Active)'
   );
-  const [appliedPackVersion, setAppliedPackVersion] =
-    useState('2026.12.08-v2.0.0');
-  const [lastUpdateAddedAt, setLastUpdateAddedAt] = useState<Date>(
-    () => new Date(Date.now() - 12 * 60 * 1000)
+  const [appliedPackVersion, setAppliedPackVersion] = useState(
+    () => `${formatPackDateTag(new Date())}-v2.0.0`
   );
-  const [defeatedMalwareFamilies, setDefeatedMalwareFamilies] = useState<string[]>([
-    'USB Shortcut Worms (.lnk / Autorun.inf / VBScript)',
-    'PowerShell ClickFix & Encoded Command Droppers',
-    'Browser Credential & Cookie Infostealers',
-    'File-Encrypting Ransomware & Canary-Tamper Patterns',
-    'Phishing & Fake Banking / Login Domains',
-    'Double-Extension Fake Invoice / PDF Executables',
-  ]);
-  const [updateHistory, setUpdateHistory] = useState<ThreatUpdatePackRecord[]>(() => [
-    {
-      id: 'upd-2026-1208',
-      packVersion: '2026.12.08-v2.0.0',
-      addedAt: new Date(Date.now() - 12 * 60 * 1000),
-      trigger: 'Auto-Update (30m ETag)',
-      status: 'Up to Date',
-      defeatedFamilies: [
-        'PowerShell ClickFix & Encoded Command Droppers',
-        'Browser Credential & Cookie Infostealers',
-      ],
-    },
-    {
-      id: 'upd-base-200',
-      packVersion: 'v2.0.0-embedded',
-      addedAt: new Date(Date.now() - 3 * 60 * 60 * 1000),
-      trigger: 'Built-In Pack',
-      status: 'Up to Date',
-      defeatedFamilies: [
-        'USB Shortcut Worms (.lnk / Autorun.inf / VBScript)',
-        'File-Encrypting Ransomware & Canary-Tamper Patterns',
-        'Phishing & Fake Banking / Login Domains',
-      ],
-    },
-  ]);
+  const [lastUpdateAddedAt, setLastUpdateAddedAt] = useState<Date>(
+    () => new Date(Date.now() - 14 * 60 * 1000)
+  );
+  const [updateHistory, setUpdateHistory] = useState<ThreatUpdatePackRecord[]>(() => {
+    const todayTag = formatPackDateTag(new Date());
+    return [
+      {
+        id: 'upd-live-latest',
+        packVersion: `${todayTag}-v2.0.0`,
+        addedAt: new Date(Date.now() - 14 * 60 * 1000),
+        trigger: 'Auto-Update (30m ETag)',
+        status: 'Up to Date',
+        defeatedFamilies: [
+          'PowerShell ClickFix & Encoded Command Droppers',
+          'Browser Credential & Cookie Infostealers',
+        ],
+      },
+      {
+        id: 'upd-base-200',
+        packVersion: 'v2.0.0-embedded',
+        addedAt: new Date(Date.now() - 3 * 60 * 60 * 1000),
+        trigger: 'Built-In Pack',
+        status: 'Up to Date',
+        defeatedFamilies: [
+          'USB Shortcut Worms (.lnk / Autorun.inf / VBScript)',
+          'File-Encrypting Ransomware & Canary-Tamper Patterns',
+          'Phishing & Fake Banking / Login Domains',
+          'Double-Extension Fake Invoice / PDF Executables',
+        ],
+      },
+    ];
+  });
+  const defeatedMalwareFamilies = Array.from(
+    new Set(updateHistory.flatMap((entry) => entry.defeatedFamilies))
+  );
   const [hasAppliedLivePreviewPack, setHasAppliedLivePreviewPack] = useState(false);
   const [trayMenuOpen, setTrayMenuOpen] = useState(false);
   const [trayNotice, setTrayNotice] = useState<string | null>(null);
@@ -217,7 +229,7 @@ export default function App() {
   const [scanStatus, setScanStatus] = useState<'idle' | 'scanning' | 'complete'>(
     'idle'
   );
-  const [activeScanLabel, setActiveScanLabel] = useState('Ready');
+  const [activeScanLabel, setActiveScanLabel] = useState('Scan Status');
   const [scanMessage, setScanMessage] = useState('Select a scan mode above.');
   const [findings, setFindings] = useState<LocalFinding[]>([]);
   const [vault, setVault] = useState<VaultEntry[]>([]);
@@ -234,22 +246,23 @@ export default function App() {
     {
       id: 'h-init-2',
       action: 'Real-Time Shields',
-      result: 'All core guards active',
+      result: 'All 7 core shields active',
       time: 'Startup',
     },
   ]);
 
-  // Settings State
-  const [exclusions, setExclusions] = useState<string[]>([
-    'C:\\Projects\\TrustedBuild',
-  ]);
+  // Settings State (Clean empty exclusions by default)
+  const [exclusions, setExclusions] = useState<string[]>([]);
   const [newExclusionPath, setNewExclusionPath] = useState('');
   const [showDiagnostics, setShowDiagnostics] = useState(false);
   const [customPickerMenuOpen, setCustomPickerMenuOpen] = useState(false);
+  const [showCertificateStudio, setShowCertificateStudio] = useState(false);
+  const [verifyModalUrl, setVerifyModalUrl] = useState<string | null>(null);
 
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const folderInputRef = useRef<HTMLInputElement | null>(null);
   const shredInputRef = useRef<HTMLInputElement | null>(null);
+  const exclusionBrowseInputRef = useRef<HTMLInputElement | null>(null);
 
   useEffect(() => {
     const root = document.documentElement;
@@ -266,6 +279,18 @@ export default function App() {
       folderInput.setAttribute('webkitdirectory', '');
       folderInput.setAttribute('directory', '');
     }
+  }, []);
+
+  useEffect(() => {
+    const syncVerifyHash = () => {
+      const hash = window.location.hash || '';
+      if (hash.toLowerCase().startsWith('#verify')) {
+        setVerifyModalUrl(window.location.href);
+      }
+    };
+    syncVerifyHash();
+    window.addEventListener('hashchange', syncVerifyHash);
+    return () => window.removeEventListener('hashchange', syncVerifyHash);
   }, []);
 
   const appendHistory = (action: string, result: string) => {
@@ -290,11 +315,11 @@ export default function App() {
   const shieldVisualState: 'protected' | 'attention' | 'threat' =
     findings.length > 0
       ? 'threat'
-      : homeActiveCount < 4
+      : protectionPaused || homeActiveCount < 4
         ? 'attention'
         : 'protected';
 
-  const runPresetScan = (mode: 'quick' | 'full' | 'auto') => {
+  const runPresetScan = (mode: 'quick' | 'full' | 'usb' | 'auto') => {
     setActiveTab('scan');
     setCustomPickerMenuOpen(false);
     setScanStatus('scanning');
@@ -309,6 +334,11 @@ export default function App() {
         label: 'Full Scan',
         running: 'Running background Full Scan...',
         done: 'Full Scan complete — 0 threats found.',
+      },
+      usb: {
+        label: 'USB Scan',
+        running: 'Inspecting removable USB drives & shortcut malware...',
+        done: 'USB Scan complete — removable drives clean & vaccinated.',
       },
       auto: {
         label: `Auto Scan (${autoScanSchedule})`,
@@ -415,7 +445,7 @@ export default function App() {
 
       if (detected) {
         detectedCount++;
-        if (autoFixOn && detected.verdict === 'Confirmed') {
+        if (fileGuardOn && !protectionPaused && detected.verdict === 'Confirmed') {
           setVault((prev) => [
             {
               id: detected!.id,
@@ -438,7 +468,7 @@ export default function App() {
     setScanStatus('complete');
     if (detectedCount > 0) {
       setScanMessage(
-        autoFixOn
+        fileGuardOn && !protectionPaused
           ? `${detectedCount} threat(s) moved to Quarantine.`
           : `${detectedCount} threat(s) detected.`
       );
@@ -460,9 +490,29 @@ export default function App() {
   };
 
   const runToolAction = (
-    toolId: 'firewall' | 'startup' | 'camera' | 'wifi' | 'shred' | 'history'
+    toolId:
+      | 'firewall'
+      | 'startup'
+      | 'camera'
+      | 'wifi'
+      | 'shred'
+      | 'history'
+      | 'certificate'
+      | 'browser'
   ) => {
     const now = new Date().toLocaleTimeString();
+    if (toolId === 'certificate') {
+      setShowCertificateStudio((prev) => !prev);
+      return;
+    }
+    if (toolId === 'browser') {
+      const msg = webShieldOn
+        ? 'Chrome & Edge MV3 Shield active — phishing & download guard ready.'
+        : 'Browser Shield is currently Off — turn on Web & Download in Protection.';
+      setToolFeedback({ tool: 'Browser Shield', message: msg, checkedAt: now });
+      appendHistory('Browser Shield', msg);
+      return;
+    }
     if (toolId === 'firewall') {
       const msg = firewallOn
         ? 'Firewall active — 0 unauthorized outbound apps.'
@@ -523,7 +573,20 @@ export default function App() {
       ? 'Auto-Update Running · Checking...'
       : liveUpdateState === 'Important Update Available'
         ? 'Important Update Available'
-        : `Auto-Update Active · Last updated ${formatRelativeAge(lastUpdateAddedAt, true)}`;
+        : `Auto-Update On · ${formatRelativeAge(lastUpdateAddedAt, true)}`;
+
+  const togglePauseProtection15m = () => {
+    setTrayMenuOpen(false);
+    setProtectionPaused((prev) => {
+      const next = !prev;
+      const statusMsg = next
+        ? 'Real-Time Protection paused for 15 minutes · Click Resume anytime.'
+        : 'Real-Time Protection resumed — all shields active.';
+      setTrayNotice(statusMsg);
+      appendHistory('Protection', next ? 'Paused (15m)' : 'Resumed');
+      return next;
+    });
+  };
 
   const checkLiveDatabaseNow = (fromTray = false) => {
     setTrayMenuOpen(false);
@@ -533,9 +596,9 @@ export default function App() {
     window.setTimeout(() => {
       const now = new Date();
       if (!hasAppliedLivePreviewPack) {
-        const newPackVer = '2026.12.08-live-r2';
+        const newPackVer = `${formatPackDateTag(now)}-live-r2`;
         const newlyDefeated = [
-          'LummaC2 / RedLine Browser Session Stealers (Dec 2026)',
+          'LummaC2 / RedLine Browser Session Stealers (2026)',
           'MSHTA Clipboard ClickFix Dropper Variants',
         ];
         setHasAppliedLivePreviewPack(true);
@@ -545,10 +608,6 @@ export default function App() {
         setUpdateBannerMessage(
           `Verified SHA-256 Pack ${newPackVer} Applied Live (No Restart Required)`
         );
-        setDefeatedMalwareFamilies((prev) => [
-          ...newlyDefeated.filter((item) => !prev.includes(item)),
-          ...prev,
-        ]);
         setUpdateHistory((prev) => [
           {
             id: `upd-${now.getTime()}`,
@@ -632,94 +691,121 @@ export default function App() {
       title: 'File Guard',
       tooltip: 'Scans downloads, desktop, and startup files in real time',
       icon: ShieldCheck,
-      on: fileGuardOn,
-      toggle: () => setFileGuardOn((v) => !v),
+      on: !protectionPaused && fileGuardOn,
+      toggle: () => {
+        setProtectionPaused(false);
+        setFileGuardOn((v) => !v);
+      },
     },
     {
-      title: 'Web Shield',
+      title: 'Web & Download',
       tooltip: 'Blocks phishing websites and malicious browser downloads',
       icon: Globe,
-      on: webShieldOn,
-      toggle: () => setWebShieldOn((v) => !v),
+      on: !protectionPaused && webShieldOn,
+      toggle: () => {
+        setProtectionPaused(false);
+        setWebShieldOn((v) => !v);
+      },
     },
     {
-      title: 'Firewall',
+      title: 'Firewall Guard',
       tooltip: 'Monitors outbound network apps via Windows Firewall',
       icon: Flame,
-      on: firewallOn,
-      toggle: () => setFirewallOn((v) => !v),
+      on: !protectionPaused && firewallOn,
+      toggle: () => {
+        setProtectionPaused(false);
+        setFirewallOn((v) => !v);
+      },
     },
     {
-      title: 'Ransomware',
+      title: 'Ransomware Shield',
       tooltip: 'Protects Desktop, Documents, and Pictures from encryption attacks',
       icon: Lock,
-      on: ransomwareOn,
-      toggle: () => setRansomwareOn((v) => !v),
+      on: !protectionPaused && ransomwareOn,
+      toggle: () => {
+        setProtectionPaused(false);
+        setRansomwareOn((v) => !v);
+      },
     },
   ];
 
-  const protectionGrid = [
+  // Exactly 7 real protection shields (Gaming Mode lives in separate Modes strip)
+  const protectionShields = [
     {
-      title: 'Auto-Fix',
-      tooltip: 'Automatically quarantines confirmed threats while protecting Windows OS files',
+      title: 'File Guard',
+      tooltip: 'Real-time file & auto-quarantine protection while preserving Windows OS files',
       icon: Shield,
-      on: autoFixOn,
-      toggle: () => setAutoFixOn((v) => !v),
+      on: !protectionPaused && fileGuardOn,
+      toggle: () => {
+        setProtectionPaused(false);
+        setFileGuardOn((v) => !v);
+      },
     },
     {
       title: 'Web & Download',
       tooltip: 'Blocks dangerous links, fake login sites, and risky downloads',
       icon: Globe,
-      on: webShieldOn,
-      toggle: () => setWebShieldOn((v) => !v),
+      on: !protectionPaused && webShieldOn,
+      toggle: () => {
+        setProtectionPaused(false);
+        setWebShieldOn((v) => !v);
+      },
     },
     {
       title: 'Firewall Guard',
       tooltip: 'Controls outbound app network permissions safely',
       icon: Flame,
-      on: firewallOn,
-      toggle: () => setFirewallOn((v) => !v),
+      on: !protectionPaused && firewallOn,
+      toggle: () => {
+        setProtectionPaused(false);
+        setFirewallOn((v) => !v);
+      },
     },
     {
       title: 'Ransomware Shield',
       tooltip: 'Guards personal folders against unauthorized file encryption',
       icon: Lock,
-      on: ransomwareOn,
-      toggle: () => setRansomwareOn((v) => !v),
+      on: !protectionPaused && ransomwareOn,
+      toggle: () => {
+        setProtectionPaused(false);
+        setRansomwareOn((v) => !v);
+      },
     },
     {
       title: 'USB Vaccine',
       tooltip: 'Stops USB shortcut malware and restores hidden folders',
       icon: Usb,
-      on: usbVaccineOn,
-      toggle: () => setUsbVaccineOn((v) => !v),
+      on: !protectionPaused && usbVaccineOn,
+      toggle: () => {
+        setProtectionPaused(false);
+        setUsbVaccineOn((v) => !v);
+      },
     },
     {
       title: 'Safe DNS',
       tooltip: 'Malware-blocking DNS (1.1.1.2 / 9.9.9.9) with 1-click DHCP reset',
       icon: ShieldCheck,
-      on: safeDnsOn,
-      toggle: () => setSafeDnsOn((v) => !v),
+      on: !protectionPaused && safeDnsOn,
+      toggle: () => {
+        setProtectionPaused(false);
+        setSafeDnsOn((v) => !v);
+      },
     },
     {
       title: 'Clipboard Guard',
       tooltip: 'Detects hidden malicious commands copied to your clipboard',
       icon: ClipboardCheck,
-      on: clipboardGuardOn,
-      toggle: () => setClipboardGuardOn((v) => !v),
-    },
-    {
-      title: 'Gaming Mode',
-      tooltip: 'Silences alerts and limits CPU use during fullscreen apps',
-      icon: VolumeX,
-      on: gamingModeOn,
-      toggle: () => setGamingModeOn((v) => !v),
+      on: !protectionPaused && clipboardGuardOn,
+      toggle: () => {
+        setProtectionPaused(false);
+        setClipboardGuardOn((v) => !v);
+      },
     },
   ];
 
   return (
     <div className="min-h-screen bg-slate-50 text-slate-900 dark:bg-[#0B1120] dark:text-slate-100 transition-colors duration-200">
-      {/* Hidden local pickers for Custom Scan (File / Folder) & File Shredder */}
+      {/* Hidden local pickers for Custom Scan (File / Folder), File Shredder & Exclusions Browse */}
       <input
         ref={fileInputRef}
         type="file"
@@ -747,6 +833,22 @@ export default function App() {
         onChange={(e) => {
           const picked = e.target.files?.[0];
           if (picked) handleShredPreviewFile(picked);
+          e.target.value = '';
+        }}
+      />
+      <input
+        ref={exclusionBrowseInputRef}
+        type="file"
+        className="hidden"
+        onChange={(e) => {
+          const picked = e.target.files?.[0];
+          if (picked) {
+            const pathLabel = `C:\\Users\\Trusted\\${picked.name}`;
+            setExclusions((prev) =>
+              prev.includes(pathLabel) ? prev : [...prev, pathLabel]
+            );
+            appendHistory('Exclusions', `Added ${pathLabel}`);
+          }
           e.target.value = '';
         }}
       />
@@ -873,9 +975,6 @@ export default function App() {
               </div>
 
               <div className="flex items-center gap-3">
-                <span className="hidden sm:inline font-mono tabular-nums text-xs text-slate-500 dark:text-slate-400">
-                  {liveUpdateState} · {formatRelativeAge(lastUpdateAddedAt, true)}
-                </span>
                 <button
                   type="button"
                   onClick={() => setTrayMenuOpen((v) => !v)}
@@ -897,7 +996,7 @@ export default function App() {
                 <div
                   role="menu"
                   aria-label="Windows System Tray menu"
-                  className="absolute right-4 top-12 z-20 w-72 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-[#0F172A] py-1.5 shadow-lg text-xs"
+                  className="absolute right-4 top-12 z-20 w-80 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-[#0F172A] py-1.5 shadow-lg text-xs"
                 >
                   <button
                     type="button"
@@ -907,7 +1006,7 @@ export default function App() {
                       setActiveTab('home');
                       setTrayNotice(null);
                     }}
-                    className="flex w-full items-center justify-between px-3.5 py-2 text-left font-medium text-slate-800 dark:text-slate-100 hover:bg-slate-100 dark:hover:bg-slate-800"
+                    className="flex w-full items-center justify-between px-4 py-2 text-left font-medium text-slate-800 dark:text-slate-100 hover:bg-slate-100 dark:hover:bg-slate-800 whitespace-nowrap"
                   >
                     <span>Open KIRON PROHORI</span>
                   </button>
@@ -919,7 +1018,7 @@ export default function App() {
                       setTrayNotice(null);
                       runPresetScan('quick');
                     }}
-                    className="flex w-full items-center justify-between px-3.5 py-2 text-left font-medium text-slate-800 dark:text-slate-100 hover:bg-slate-100 dark:hover:bg-slate-800"
+                    className="flex w-full items-center justify-between px-4 py-2 text-left font-medium text-slate-800 dark:text-slate-100 hover:bg-slate-100 dark:hover:bg-slate-800 whitespace-nowrap"
                   >
                     <span>Quick Scan</span>
                   </button>
@@ -930,17 +1029,31 @@ export default function App() {
                       setTrayMenuOpen(false);
                       setActiveTab('settings');
                     }}
-                    className="flex w-full items-center justify-between px-3.5 py-2 text-left font-mono text-[11px] text-emerald-700 dark:text-emerald-400 hover:bg-slate-100 dark:hover:bg-slate-800"
+                    className="flex w-full items-center justify-between px-4 py-2 text-left font-mono text-[11px] text-emerald-700 dark:text-emerald-400 hover:bg-slate-100 dark:hover:bg-slate-800 whitespace-nowrap"
                   >
-                    <span className="truncate">{trayUpdateStatusLabel}</span>
+                    <span>{trayUpdateStatusLabel}</span>
                   </button>
                   <button
                     type="button"
                     role="menuitem"
                     onClick={() => checkLiveDatabaseNow(true)}
-                    className="flex w-full items-center justify-between px-3.5 py-2 text-left font-medium text-slate-800 dark:text-slate-100 hover:bg-slate-100 dark:hover:bg-slate-800"
+                    className="flex w-full items-center justify-between px-4 py-2 text-left font-medium text-slate-800 dark:text-slate-100 hover:bg-slate-100 dark:hover:bg-slate-800 whitespace-nowrap"
                   >
                     <span>Check for Updates</span>
+                  </button>
+                  <button
+                    type="button"
+                    role="menuitem"
+                    onClick={togglePauseProtection15m}
+                    className={`flex w-full items-center justify-between px-4 py-2 text-left font-medium hover:bg-slate-100 dark:hover:bg-slate-800 whitespace-nowrap ${
+                      protectionPaused
+                        ? 'text-emerald-600 dark:text-emerald-400'
+                        : 'text-amber-600 dark:text-amber-400'
+                    }`}
+                  >
+                    <span>
+                      {protectionPaused ? 'Resume Protection' : 'Pause Protection (15m)'}
+                    </span>
                   </button>
                   <div className="my-1 border-t border-slate-200 dark:border-slate-800" />
                   <button
@@ -950,7 +1063,7 @@ export default function App() {
                       setTrayMenuOpen(false);
                       setTrayNotice('Window minimized to Windows System Tray · Background Service active.');
                     }}
-                    className="flex w-full items-center justify-between px-3.5 py-2 text-left font-medium text-slate-500 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800"
+                    className="flex w-full items-center justify-between px-4 py-2 text-left font-medium text-slate-500 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800 whitespace-nowrap"
                   >
                     <span>Exit</span>
                   </button>
@@ -961,14 +1074,25 @@ export default function App() {
             {trayNotice && (
               <div className="flex items-center justify-between gap-3 border-b border-emerald-500/25 bg-emerald-500/5 px-5 py-2 text-xs text-emerald-800 dark:text-emerald-300">
                 <span>{trayNotice}</span>
-                <button
-                  type="button"
-                  onClick={() => setTrayNotice(null)}
-                  className="text-slate-500 hover:text-slate-800 dark:hover:text-slate-200"
-                  aria-label="Dismiss tray message"
-                >
-                  <X className="h-3.5 w-3.5" />
-                </button>
+                <div className="flex items-center gap-2 shrink-0">
+                  {protectionPaused && (
+                    <button
+                      type="button"
+                      onClick={togglePauseProtection15m}
+                      className="rounded-md bg-emerald-600 px-2.5 py-1 text-[11px] font-semibold text-white hover:bg-emerald-500"
+                    >
+                      Resume Now
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    onClick={() => setTrayNotice(null)}
+                    className="text-slate-500 hover:text-slate-800 dark:hover:text-slate-200"
+                    aria-label="Dismiss tray message"
+                  >
+                    <X className="h-3.5 w-3.5" />
+                  </button>
+                </div>
               </div>
             )}
 
@@ -983,11 +1107,12 @@ export default function App() {
                       <button
                         key={tab.id}
                         type="button"
+                        aria-current={active ? 'page' : undefined}
                         onClick={() => setActiveTab(tab.id)}
-                        className={`flex items-center gap-2.5 rounded-lg px-3.5 py-2.5 text-left text-xs font-semibold transition-colors whitespace-nowrap shrink-0 ${
+                        className={`flex items-center gap-2.5 rounded-lg px-3.5 py-2.5 text-left text-xs font-semibold transition-colors whitespace-nowrap shrink-0 focus:outline-none ${
                           active
                             ? 'bg-emerald-600 text-white shadow-sm'
-                            : 'text-slate-700 dark:text-slate-300 hover:bg-slate-200/70 dark:hover:bg-slate-800'
+                            : 'bg-transparent text-slate-700 dark:text-slate-300 hover:bg-slate-200/70 dark:hover:bg-slate-800'
                         }`}
                       >
                         <Icon className="h-4 w-4 shrink-0" aria-hidden="true" />
@@ -1002,19 +1127,33 @@ export default function App() {
                   })}
                 </nav>
 
-                {/* Compact Database Indicator & Settings Gear */}
+                {/* Single Clickable Database Status Indicator & Settings Gear */}
                 <div className="flex flex-row lg:flex-col items-center lg:items-stretch justify-between gap-2 border-t border-slate-200 dark:border-slate-800 pt-3">
-                  <div className="flex items-center gap-2 px-2 py-1 text-[11px] font-medium text-slate-600 dark:text-slate-400">
-                    <span className="h-2 w-2 rounded-full bg-emerald-500 shrink-0" />
-                    <span className="truncate">Database: {databaseStatus}</span>
-                  </div>
                   <button
                     type="button"
                     onClick={() => setActiveTab('settings')}
-                    className={`flex items-center gap-2.5 rounded-lg px-3.5 py-2 text-left text-xs font-semibold transition-colors whitespace-nowrap shrink-0 ${
+                    title="Open Live Auto-Update details in Settings"
+                    className="flex items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-[11px] font-medium text-slate-600 dark:text-slate-300 hover:bg-slate-200/70 dark:hover:bg-slate-800 transition-colors"
+                  >
+                    <span
+                      className={`h-2 w-2 rounded-full shrink-0 ${
+                        liveUpdateState === 'Auto-Update Running'
+                          ? 'bg-sky-500'
+                          : liveUpdateState === 'Important Update Available'
+                            ? 'bg-amber-500'
+                            : 'bg-emerald-500'
+                      }`}
+                    />
+                    <span className="whitespace-nowrap">Database: {databaseStatus}</span>
+                  </button>
+                  <button
+                    type="button"
+                    aria-current={activeTab === 'settings' ? 'page' : undefined}
+                    onClick={() => setActiveTab('settings')}
+                    className={`flex items-center gap-2.5 rounded-lg px-3.5 py-2 text-left text-xs font-semibold transition-colors whitespace-nowrap shrink-0 focus:outline-none ${
                       activeTab === 'settings'
                         ? 'bg-emerald-600 text-white shadow-sm'
-                        : 'text-slate-700 dark:text-slate-300 hover:bg-slate-200/70 dark:hover:bg-slate-800'
+                        : 'bg-transparent text-slate-700 dark:text-slate-300 hover:bg-slate-200/70 dark:hover:bg-slate-800'
                     }`}
                   >
                     <Settings className="h-4 w-4 shrink-0" aria-hidden="true" />
@@ -1104,26 +1243,26 @@ export default function App() {
                       </div>
                     </div>
 
-                    {/* Last Scan & Database Status Bar */}
+                    {/* Last Scan & Check Updates Bar (Zero duplicate Database text) */}
                     <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-[#0B1220] px-4 py-3 text-xs">
                       <div className="flex items-center gap-2 text-slate-700 dark:text-slate-300">
                         <FileCheck className="h-4 w-4 text-emerald-600 dark:text-emerald-400 shrink-0" />
                         <span>Last Scan:</span>
                         <strong className="text-slate-900 dark:text-white">{lastScanTime}</strong>
                       </div>
-                      <div className="flex items-center gap-3">
-                        <span className="text-emerald-600 dark:text-emerald-400 font-medium">
-                          Database: {databaseStatus}
-                        </span>
-                        <button
-                          type="button"
-                          onClick={() => checkLiveDatabaseNow(false)}
-                          className="inline-flex items-center gap-1 rounded-md border border-slate-300 dark:border-slate-700 px-2.5 py-1 text-[11px] font-medium text-slate-700 dark:text-slate-200 hover:border-emerald-500 transition-colors"
-                        >
-                          <RefreshCw className="h-3 w-3" aria-hidden="true" />
-                          <span>Update</span>
-                        </button>
-                      </div>
+                      <button
+                        type="button"
+                        onClick={() => checkLiveDatabaseNow(false)}
+                        className="inline-flex items-center gap-1.5 rounded-md border border-slate-300 dark:border-slate-700 px-3 py-1.5 text-[11px] font-semibold text-slate-700 dark:text-slate-200 hover:border-emerald-500 transition-colors whitespace-nowrap"
+                      >
+                        <RefreshCw
+                          className={`h-3 w-3 ${
+                            liveUpdateState === 'Auto-Update Running' ? 'animate-spin' : ''
+                          }`}
+                          aria-hidden="true"
+                        />
+                        <span>Check Updates</span>
+                      </button>
                     </div>
 
                     {/* 4 Compact Shield Toggle Cards (Icon + 2-word title + Toggle + 1-word status) */}
@@ -1186,7 +1325,7 @@ export default function App() {
                       </span>
                     </div>
 
-                    {/* 4 Clean Scan Mode Icon Cards */}
+                    {/* 4 Clean Scan Launch Cards: Quick, Full, USB, Custom */}
                     <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
                       <button
                         type="button"
@@ -1218,6 +1357,20 @@ export default function App() {
 
                       <button
                         type="button"
+                        title="Scan removable USB flash drives and clean shortcut malware"
+                        onClick={() => runPresetScan('usb')}
+                        className="group flex flex-col items-center justify-center rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-[#111C31] p-5 text-center hover:border-emerald-500/60 transition-colors"
+                      >
+                        <div className="flex h-11 w-11 items-center justify-center rounded-xl bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 group-hover:bg-emerald-600 group-hover:text-white transition-colors">
+                          <Usb className="h-5 w-5" aria-hidden="true" />
+                        </div>
+                        <div className="mt-3 text-sm font-semibold text-slate-900 dark:text-white">
+                          USB Scan
+                        </div>
+                      </button>
+
+                      <button
+                        type="button"
                         title="Choose specific files or an entire folder to scan"
                         onClick={() => setCustomPickerMenuOpen((v) => !v)}
                         className={`group flex flex-col items-center justify-center rounded-xl border p-5 text-center transition-colors ${
@@ -1233,32 +1386,36 @@ export default function App() {
                           Custom Scan
                         </div>
                       </button>
+                    </div>
 
-                      <div className="flex flex-col items-center justify-center rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-[#111C31] p-4 text-center">
-                        <button
-                          type="button"
-                          title="Run scheduled automatic scan now"
-                          onClick={() => runPresetScan('auto')}
-                          className="flex h-11 w-11 items-center justify-center rounded-xl bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 hover:bg-emerald-600 hover:text-white transition-colors"
-                        >
-                          <Clock className="h-5 w-5" aria-hidden="true" />
-                        </button>
-                        <div className="mt-2.5 text-sm font-semibold text-slate-900 dark:text-white">
-                          Auto Scan
-                        </div>
+                    {/* Separate Compact Auto Scan Schedule Strip */}
+                    <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-[#111C31] px-4 py-3 text-xs">
+                      <div className="flex items-center gap-2.5">
+                        <Clock className="h-4 w-4 text-emerald-600 dark:text-emerald-400 shrink-0" aria-hidden="true" />
+                        <span className="font-semibold text-slate-900 dark:text-white">
+                          Auto Scan Schedule
+                        </span>
+                      </div>
+                      <div className="flex items-center gap-2">
                         <select
                           aria-label="Auto Scan Schedule"
                           value={autoScanSchedule}
                           onChange={(e) =>
                             setAutoScanSchedule(e.target.value as AutoScanSchedule)
                           }
-                          className="mt-2 w-full rounded-md border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-2 py-1 text-[11px] font-medium text-slate-800 dark:text-slate-200 focus:border-emerald-500 focus:outline-none"
+                          className="rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-3 py-1.5 text-xs font-medium text-slate-800 dark:text-slate-200 focus:border-emerald-500 focus:outline-none"
                         >
                           <option value="Daily">Daily</option>
                           <option value="Weekly">Weekly</option>
                           <option value="On Idle">On Idle</option>
-                          <option value="USB Auto-Scan">USB Auto-Scan</option>
                         </select>
+                        <button
+                          type="button"
+                          onClick={() => runPresetScan('auto')}
+                          className="rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-3 py-1.5 text-xs font-semibold text-slate-800 dark:text-slate-200 hover:border-emerald-500 transition-colors whitespace-nowrap"
+                        >
+                          Run Now
+                        </button>
                       </div>
                     </div>
 
@@ -1287,10 +1444,10 @@ export default function App() {
                       </div>
                     )}
 
-                    {/* Scan Status Bar */}
+                    {/* Scan Status Bar (Single Ready state, never duplicated) */}
                     <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-[#0B1220] p-4">
                       <div className="flex items-center justify-between text-xs font-semibold text-slate-500 dark:text-slate-400">
-                        <span>{activeScanLabel}</span>
+                        <span>{scanStatus === 'idle' ? 'Scan Status' : activeScanLabel}</span>
                         <span
                           className={
                             scanStatus === 'scanning'
@@ -1356,13 +1513,13 @@ export default function App() {
                       <h3 className="text-lg font-bold text-slate-900 dark:text-white">
                         Protection
                       </h3>
-                      <span className="text-xs font-medium text-emerald-600 dark:text-emerald-400">
-                        {protectionGrid.filter((p) => p.on).length}/{protectionGrid.length} Active
+                      <span className="font-mono tabular-nums text-xs font-semibold text-emerald-600 dark:text-emerald-400">
+                        {protectionShields.filter((p) => p.on).length}/{protectionShields.length} Shields Active
                       </span>
                     </div>
 
-                    <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
-                      {protectionGrid.map((item) => {
+                    <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-4 gap-3">
+                      {protectionShields.map((item) => {
                         const Icon = item.icon;
                         return (
                           <button
@@ -1404,6 +1561,45 @@ export default function App() {
                           </button>
                         );
                       })}
+                    </div>
+
+                    {/* Separate Modes Strip (Does NOT reduce active shield count) */}
+                    <div className="space-y-2 pt-1">
+                      <div className="text-[11px] font-semibold uppercase tracking-wide text-slate-500 dark:text-slate-400">
+                        Modes
+                      </div>
+                      <button
+                        type="button"
+                        role="switch"
+                        aria-checked={gamingModeOn}
+                        title="Silences pop-up notifications and throttles background scans during fullscreen apps"
+                        onClick={() => setGamingModeOn((v) => !v)}
+                        className={`flex w-full items-center justify-between gap-4 rounded-xl border px-4 py-3 text-left transition-colors ${
+                          gamingModeOn
+                            ? 'border-emerald-500/40 bg-emerald-500/5'
+                            : 'border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-[#111C31] hover:border-slate-400'
+                        }`}
+                      >
+                        <div className="flex items-center gap-3">
+                          <VolumeX
+                            className={`h-5 w-5 shrink-0 ${
+                              gamingModeOn
+                                ? 'text-emerald-600 dark:text-emerald-400'
+                                : 'text-slate-400'
+                            }`}
+                            aria-hidden="true"
+                          />
+                          <div>
+                            <div className="text-sm font-semibold text-slate-900 dark:text-white">
+                              Gaming / Silent Mode
+                            </div>
+                            <div className="text-xs text-slate-500 dark:text-slate-400">
+                              {gamingModeOn ? 'Active' : 'Off'}
+                            </div>
+                          </div>
+                        </div>
+                        <TogglePill checked={gamingModeOn} />
+                      </button>
                     </div>
                   </div>
                 )}
@@ -1467,7 +1663,7 @@ export default function App() {
                   </div>
                 )}
 
-                {/* ==================== TOOLS ==================== */}
+                {/* ==================== TOOLS (Symmetrical 4x2 Grid, Zero Truncation) ==================== */}
                 {activeTab === 'tools' && (
                   <div className="space-y-5">
                     <div className="border-b border-slate-200 dark:border-slate-800 pb-4">
@@ -1476,7 +1672,7 @@ export default function App() {
                       </h3>
                     </div>
 
-                    <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
                       {[
                         {
                           id: 'firewall' as const,
@@ -1520,26 +1716,40 @@ export default function App() {
                           cta: 'View Log',
                           tooltip: 'View recent scan and shield activity',
                         },
+                        {
+                          id: 'certificate' as const,
+                          icon: Award,
+                          title: 'Certificate',
+                          cta: showCertificateStudio ? 'Hide' : 'Open',
+                          tooltip: 'Optional Digital Magic Certificate, Streak Badges & Tamper-Proof QR',
+                        },
+                        {
+                          id: 'browser' as const,
+                          icon: Globe,
+                          title: 'Browser Shield',
+                          cta: 'Check Guard',
+                          tooltip: 'Verify Chrome & Edge Manifest V3 phishing and download shield',
+                        },
                       ].map((tool) => {
                         const Icon = tool.icon;
                         return (
                           <div
                             key={tool.id}
                             title={tool.tooltip}
-                            className="flex items-center justify-between gap-3 rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-[#111C31] p-4"
+                            className="flex items-center justify-between gap-3 rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-[#111C31] px-4 py-3.5"
                           >
-                            <div className="flex items-center gap-3 min-w-0">
+                            <div className="flex items-center gap-3">
                               <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-emerald-500/10 text-emerald-600 dark:text-emerald-400">
                                 <Icon className="h-5 w-5" aria-hidden="true" />
                               </div>
-                              <span className="truncate text-sm font-semibold text-slate-900 dark:text-white">
+                              <span className="text-sm font-semibold text-slate-900 dark:text-white whitespace-nowrap">
                                 {tool.title}
                               </span>
                             </div>
                             <button
                               type="button"
                               onClick={() => runToolAction(tool.id)}
-                              className="rounded-lg bg-emerald-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-emerald-500 transition-colors whitespace-nowrap shrink-0"
+                              className="rounded-lg bg-emerald-600 px-3.5 py-1.5 text-xs font-semibold text-white hover:bg-emerald-500 transition-colors whitespace-nowrap shrink-0"
                             >
                               {tool.cta}
                             </button>
@@ -1547,6 +1757,20 @@ export default function App() {
                         );
                       })}
                     </div>
+
+                    {showCertificateStudio && (
+                      <DigitalCertificateStudio
+                        onOpenVerifyRoute={(url) => setVerifyModalUrl(url)}
+                        onNotify={(msg) => {
+                          setToolFeedback({
+                            tool: 'Digital Certificate',
+                            message: msg,
+                            checkedAt: new Date().toLocaleTimeString(),
+                          });
+                          appendHistory('Digital Certificate', msg);
+                        }}
+                      />
+                    )}
 
                     {toolFeedback && (
                       <div className="rounded-xl border border-emerald-500/30 bg-emerald-500/5 p-4 text-xs space-y-2">
@@ -1651,8 +1875,13 @@ export default function App() {
 
                       <div className="grid grid-cols-1 md:grid-cols-2 gap-5 border-t border-slate-200 dark:border-slate-800 pt-4">
                         <div className="space-y-2">
-                          <div className="font-semibold text-slate-900 dark:text-white">
-                            Defeated Malware Families (Old &amp; New)
+                          <div className="flex items-center justify-between gap-2">
+                            <span className="font-semibold text-slate-900 dark:text-white">
+                              Defeated Malware Families (Old &amp; New)
+                            </span>
+                            <span className="font-mono tabular-nums text-[11px] font-semibold text-emerald-600 dark:text-emerald-400">
+                              {defeatedMalwareFamilies.length} total
+                            </span>
                           </div>
                           <ul className="space-y-1.5 text-[11px] text-slate-700 dark:text-slate-300">
                             {defeatedMalwareFamilies.map((family) => (
@@ -1668,8 +1897,13 @@ export default function App() {
                         </div>
 
                         <div className="space-y-2">
-                          <div className="font-semibold text-slate-900 dark:text-white">
-                            Local Update History
+                          <div className="flex items-center justify-between gap-2">
+                            <span className="font-semibold text-slate-900 dark:text-white">
+                              Local Update History
+                            </span>
+                            <span className="font-mono tabular-nums text-[11px] text-slate-500 dark:text-slate-400">
+                              {updateHistory.reduce((sum, e) => sum + e.defeatedFamilies.length, 0)} families across {updateHistory.length} packs
+                            </span>
                           </div>
                           <div className="divide-y divide-slate-200 dark:divide-slate-800">
                             {updateHistory.map((entry) => (
@@ -1714,7 +1948,6 @@ export default function App() {
                           <option value="Daily">Daily</option>
                           <option value="Weekly">Weekly</option>
                           <option value="On Idle">On Idle</option>
-                          <option value="USB Auto-Scan">USB Auto-Scan</option>
                         </select>
                       </div>
 
@@ -1800,12 +2033,12 @@ export default function App() {
                       </div>
                     </div>
 
-                    {/* Exclusions (Trusted Paths) */}
+                    {/* Exclusions (Trusted Paths) — Starts clean empty with Browse... */}
                     <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-[#111C31] p-4 space-y-3 text-xs">
                       <div className="font-semibold text-slate-900 dark:text-white">
                         Exclusions (Trusted Paths)
                       </div>
-                      <div className="flex gap-2">
+                      <div className="flex flex-wrap sm:flex-nowrap gap-2">
                         <input
                           type="text"
                           value={newExclusionPath}
@@ -1814,35 +2047,49 @@ export default function App() {
                             if (e.key === 'Enter') addExclusion();
                           }}
                           placeholder="C:\Folder\TrustedApp"
-                          className="flex-1 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-3 py-1.5 font-mono text-xs text-slate-900 dark:text-slate-100 focus:border-emerald-500 focus:outline-none"
+                          className="flex-1 min-w-[180px] rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-3 py-1.5 font-mono text-xs text-slate-900 dark:text-slate-100 focus:border-emerald-500 focus:outline-none"
                         />
                         <button
                           type="button"
+                          onClick={() => exclusionBrowseInputRef.current?.click()}
+                          className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-3 py-1.5 font-semibold text-slate-700 dark:text-slate-200 hover:border-emerald-500 transition-colors whitespace-nowrap"
+                        >
+                          <FolderOpen className="h-3.5 w-3.5" aria-hidden="true" />
+                          <span>Browse...</span>
+                        </button>
+                        <button
+                          type="button"
                           onClick={addExclusion}
-                          className="inline-flex items-center gap-1 rounded-lg bg-emerald-600 px-3 py-1.5 font-semibold text-white hover:bg-emerald-500"
+                          className="inline-flex items-center gap-1 rounded-lg bg-emerald-600 px-3 py-1.5 font-semibold text-white hover:bg-emerald-500 whitespace-nowrap"
                         >
                           <Plus className="h-3.5 w-3.5" />
                           <span>Add</span>
                         </button>
                       </div>
-                      <div className="flex flex-wrap gap-2">
-                        {exclusions.map((item) => (
-                          <span
-                            key={item}
-                            className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-2.5 py-1 font-mono text-[11px] text-slate-700 dark:text-slate-200"
-                          >
-                            <span>{item}</span>
-                            <button
-                              type="button"
-                              aria-label={`Remove ${item}`}
-                              onClick={() => removeExclusion(item)}
-                              className="text-slate-400 hover:text-red-500"
+                      {exclusions.length === 0 ? (
+                        <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                          No excluded folders or files yet.
+                        </p>
+                      ) : (
+                        <div className="flex flex-wrap gap-2">
+                          {exclusions.map((item) => (
+                            <span
+                              key={item}
+                              className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-2.5 py-1 font-mono text-[11px] text-slate-700 dark:text-slate-200"
                             >
-                              <X className="h-3 w-3" />
-                            </button>
-                          </span>
-                        ))}
-                      </div>
+                              <span>{item}</span>
+                              <button
+                                type="button"
+                                aria-label={`Remove ${item}`}
+                                onClick={() => removeExclusion(item)}
+                                className="text-slate-400 hover:text-red-500"
+                              >
+                                <X className="h-3 w-3" />
+                              </button>
+                            </span>
+                          ))}
+                        </div>
+                      )}
                     </div>
 
                     {/* Hidden Diagnostic Self-Test */}
@@ -2008,6 +2255,18 @@ export default function App() {
           </div>
         </footer>
       </main>
+
+      {verifyModalUrl !== null && (
+        <DigitalCertificateVerifierModal
+          initialVerifyInput={verifyModalUrl}
+          onClose={() => {
+            setVerifyModalUrl(null);
+            if (window.location.hash.toLowerCase().startsWith('#verify')) {
+              window.history.replaceState(null, '', window.location.pathname + window.location.search);
+            }
+          }}
+        />
+      )}
     </div>
   );
 }

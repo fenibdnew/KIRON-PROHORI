@@ -12,7 +12,9 @@ using System.Windows;
 using System.Windows.Input;
 using System.Windows.Interop;
 using System.Windows.Media;
+using System.Windows.Media.Imaging;
 using KironProhori.Agent.Core.BrowserProtection;
+using KironProhori.Agent.Core.Certificates;
 using KironProhori.Agent.Core.Diagnostics;
 using KironProhori.Agent.Core.Exclusions;
 using KironProhori.Agent.Core.Localization;
@@ -57,6 +59,8 @@ public partial class MainWindow : Window
     private readonly LiveSilentAutoUpdater _silentAutoUpdater;
     private readonly SafeDnsProtectionGuard _safeDnsGuard;
     private readonly StartupImpactGuard _startupImpactGuard;
+    private readonly DigitalMagicCertificateManager _certificateManager;
+    private GeneratedDigitalCertificate? _lastGeneratedCertificate;
     private readonly System.Windows.Threading.DispatcherTimer _toastTimer;
     private readonly System.Windows.Threading.DispatcherTimer _trayRelativeTimeTimer;
     private bool _gamingSilentModeEnabled;
@@ -72,6 +76,9 @@ public partial class MainWindow : Window
     private CancellationTokenSource? _activeScanCts;
     private System.Windows.Forms.NotifyIcon? _systemTrayNotifyIcon;
     private System.Windows.Forms.ToolStripMenuItem? _trayUpdateStatusMenuItem;
+    private System.Windows.Forms.ToolStripMenuItem? _trayPauseProtectionMenuItem;
+    private System.Windows.Threading.DispatcherTimer? _protectionPauseTimer;
+    private bool _isProtectionPaused15m;
     private LiveAutoUpdaterStatusSnapshot? _serviceLiveUpdateSnapshot;
     private bool _isServicePipeConnected;
     private const string ServiceIpcNamedPipeName = "KironProhori.SecurityService.Ipc.v1";
@@ -156,6 +163,7 @@ public partial class MainWindow : Window
             Path.Combine(_localAppDataDir, "Updates"));
         _safeDnsGuard = new SafeDnsProtectionGuard(Path.Combine(_localAppDataDir, "Network"));
         _startupImpactGuard = new StartupImpactGuard(_persistenceAuditor);
+        _certificateManager = new DigitalMagicCertificateManager(Path.Combine(_localAppDataDir, "Certificate"));
 
         _toastTimer = new System.Windows.Threading.DispatcherTimer
         {
@@ -208,6 +216,14 @@ public partial class MainWindow : Window
 
             await RefreshWindowsSecurityPostureAsync();
             await RefreshQuarantineVaultAsync();
+            try
+            {
+                _certificateManager.RecordDailyCheckpointAndGetStreak();
+            }
+            catch
+            {
+                // Optional certificate checkpoint ledger must never disrupt antivirus startup
+            }
             UpdateHeroProtectionBannerState();
             RefreshLiveUpdateUiAndTray();
 
@@ -450,7 +466,7 @@ public partial class MainWindow : Window
             });
 
             _trayUpdateStatusMenuItem = new System.Windows.Forms.ToolStripMenuItem(
-                "Auto-Update Active • Last updated just now",
+                "Auto-Update On · just now",
                 null,
                 (_, _) =>
                 {
@@ -467,6 +483,13 @@ public partial class MainWindow : Window
                     _ = RunManualLiveUpdateCheckAsync(openSettingsView: false, triggeredFromTray: true);
                 });
             });
+
+            _trayPauseProtectionMenuItem = new System.Windows.Forms.ToolStripMenuItem(
+                "Pause Protection (15m)",
+                null,
+                (_, _) => Dispatcher.Invoke(TogglePauseProtectionFromTray)
+            );
+            trayMenu.Items.Add(_trayPauseProtectionMenuItem);
 
             trayMenu.Items.Add(new System.Windows.Forms.ToolStripSeparator());
             trayMenu.Items.Add("Exit", null, (_, _) =>
@@ -523,9 +546,59 @@ public partial class MainWindow : Window
         });
     }
 
+    private void TogglePauseProtectionFromTray()
+    {
+        if (!_isProtectionPaused15m)
+        {
+            _isProtectionPaused15m = true;
+            if (_realTimeMonitor.IsMonitoringActive)
+            {
+                _realTimeMonitor.StopMonitoring();
+            }
+
+            _protectionPauseTimer?.Stop();
+            _protectionPauseTimer = new System.Windows.Threading.DispatcherTimer
+            {
+                Interval = TimeSpan.FromMinutes(15)
+            };
+            _protectionPauseTimer.Tick += (_, _) =>
+            {
+                _protectionPauseTimer.Stop();
+                if (_isProtectionPaused15m)
+                {
+                    TogglePauseProtectionFromTray();
+                }
+            };
+            _protectionPauseTimer.Start();
+
+            if (_trayPauseProtectionMenuItem != null)
+            {
+                _trayPauseProtectionMenuItem.Text = "Resume Protection";
+            }
+            UpdateHeroProtectionBannerState();
+            ShowActionToast("Protection paused for 15 minutes", isWarning: true);
+        }
+        else
+        {
+            _isProtectionPaused15m = false;
+            _protectionPauseTimer?.Stop();
+            if (!_realTimeMonitor.IsMonitoringActive)
+            {
+                _realTimeMonitor.StartMonitoring();
+            }
+            if (_trayPauseProtectionMenuItem != null)
+            {
+                _trayPauseProtectionMenuItem.Text = "Pause Protection (15m)";
+            }
+            UpdateHeroProtectionBannerState();
+            ShowActionToast("Protection resumed");
+        }
+    }
+
     private void OnMainWindowClosed(object? sender, EventArgs e)
     {
         _trayRelativeTimeTimer.Stop();
+        _protectionPauseTimer?.Stop();
         _appShutdownCts.Cancel();
         _activeScanCts?.Cancel();
         _realTimeMonitor.Dispose();
@@ -632,14 +705,18 @@ public partial class MainWindow : Window
 
         string dynamicTrayStatus = snap.CurrentState switch
         {
-            LiveAutoUpdateState.AutoUpdateRunning => "Auto-Update Running • Checking...",
-            LiveAutoUpdateState.ImportantUpdateAvailable => $"Important Update Available • {snap.LatestKnownAppVersion}",
-            _ => $"Auto-Update Active • Last updated {compactAge}"
+            LiveAutoUpdateState.AutoUpdateRunning => "Auto-Update Running · Checking...",
+            LiveAutoUpdateState.ImportantUpdateAvailable => $"Update Ready · {snap.LatestKnownAppVersion}",
+            _ => $"Auto-Update On · {compactAge}"
         };
 
         if (_trayUpdateStatusMenuItem != null)
         {
             _trayUpdateStatusMenuItem.Text = dynamicTrayStatus;
+        }
+        if (_trayPauseProtectionMenuItem != null)
+        {
+            _trayPauseProtectionMenuItem.Text = _isProtectionPaused15m ? "Resume Protection" : "Pause Protection (15m)";
         }
 
         if (_systemTrayNotifyIcon != null)
@@ -1058,6 +1135,7 @@ public partial class MainWindow : Window
         bool showScannerInspector = false,
         bool showSettings = false,
         bool showAbout = false,
+        bool showCertificate = false,
         bool isScanTab = false,
         bool isWebDownloadTab = false,
         bool isQuarantineTab = false,
@@ -1070,6 +1148,7 @@ public partial class MainWindow : Window
         DashboardHeroViewPanel.Visibility = showDashboardHero ? Visibility.Visible : Visibility.Collapsed;
         ScannerAndInspectorViewPanel.Visibility = showScannerInspector ? Visibility.Visible : Visibility.Collapsed;
         SettingsDedicatedViewPanel.Visibility = showSettings ? Visibility.Visible : Visibility.Collapsed;
+        CertificateDedicatedViewPanel.Visibility = showCertificate ? Visibility.Visible : Visibility.Collapsed;
         AboutDedicatedViewPanel.Visibility = showAbout ? Visibility.Visible : Visibility.Collapsed;
 
         // Scan controls, progress bar, and left Detections box ONLY appear on Scan pages
@@ -3184,6 +3263,225 @@ public partial class MainWindow : Window
 
         StatusFooterText.Text = $"Temp preview: {preview.CandidateTempFileCount} file(s) ({mb:F2} MB)";
         ShowActionToast($"Temp: {preview.CandidateTempFileCount} file(s) ({mb:F2} MB)");
+    }
+
+    // =========================================================================
+    // OPTIONAL DIGITAL MAGIC CERTIFICATE, STREAK BADGES & TAMPER-PROOF QR STUDIO
+    // =========================================================================
+
+    private void OnOpenCertificateStudioClick(object sender, RoutedEventArgs e)
+    {
+        ShowActiveWorkspaceView(showCertificate: true);
+        HighlightActiveRailButton(RailPrivacyToolsBtn);
+        CurrentSectionTitle.Text = "Digital Magic Certificate";
+
+        try
+        {
+            var (firstInstallAtUtc, fullMachineId, streak, chainValid) = _certificateManager.RecordDailyCheckpointAndGetStreak();
+            string maskedMachine = DigitalMagicCertificateManager.MaskMachineId(fullMachineId);
+            string freeLicenseId = DigitalMagicCertificateManager.ComputeDeterministicFreeLicenseId(fullMachineId, firstInstallAtUtc);
+
+            CertAutoDetectedSummaryText.Text =
+                $"Machine ID: {fullMachineId}\n" +
+                $"Free License: {freeLicenseId}\n" +
+                $"Installed: {firstInstallAtUtc.ToLocalTime():yyyy-MM-dd HH:mm}\n" +
+                $"Streak: {streak.Years}y · {streak.Months}m · {streak.Weeks}w · {streak.Days}d ({streak.TotalDailyCheckpoints} Checkpoints · Chain {(chainValid ? "Verified" : "Reset")})";
+
+            if (_lastGeneratedCertificate == null)
+            {
+                CertCardLicenseIdText.Text = freeLicenseId;
+                CertCardInstallDateText.Text = $"Installed: {firstInstallAtUtc.ToLocalTime():yyyy-MM-dd HH:mm}";
+                CertCardMaskedMachineText.Text = $"Machine: {maskedMachine}";
+                CertCardStreakSummaryText.Text = $"{streak.Years}y · {streak.Months}m · {streak.Weeks}w · {streak.Days}d  ({streak.TotalDailyCheckpoints} Daily Checkpoints)";
+                RenderCertificateBadgePills(streak.UnlockedBadgeTitles);
+            }
+        }
+        catch (Exception ex)
+        {
+            CertAutoDetectedSummaryText.Text = $"Auto-detect notice: {ex.Message}";
+        }
+    }
+
+    private void OnDetectAndGenerateCertificateClick(object sender, RoutedEventArgs e)
+    {
+        try
+        {
+            var input = new CertificateOwnerProfileInput(
+                FullName: CertFullNameTextBox.Text ?? string.Empty,
+                MobileNumber: CertMobileTextBox.Text ?? string.Empty,
+                Address: CertAddressTextBox.Text ?? string.Empty,
+                Country: CertCountryTextBox.Text ?? string.Empty,
+                OwnerPrivacyPin: CertOwnerPinBox.Password ?? string.Empty);
+
+            GeneratedDigitalCertificate cert = _certificateManager.GenerateSignedCertificate(input);
+            _lastGeneratedCertificate = cert;
+
+            CertCardHolderNameText.Text = cert.HolderName;
+            CertCardCountryText.Text = $"{cert.Country} · Free Forever (MIT)";
+            CertCardLicenseIdText.Text = cert.FreeLicenseId;
+            CertCardInstallDateText.Text = $"Installed: {cert.FirstInstallAtUtc.ToLocalTime():yyyy-MM-dd HH:mm}";
+            CertCardMaskedMachineText.Text = $"Machine: {cert.MaskedMachineId}";
+            CertCardMaskedMobileText.Text = $"Mobile: {cert.MaskedMobile}";
+            CertCardStreakSummaryText.Text =
+                $"{cert.Streak.Years}y · {cert.Streak.Months}m · {cert.Streak.Weeks}w · {cert.Streak.Days}d  ({cert.Streak.TotalDailyCheckpoints} Daily Checkpoints)";
+            RenderCertificateBadgePills(cert.Streak.UnlockedBadgeTitles);
+
+            CertAutoDetectedSummaryText.Text =
+                $"Verified Certificate Generated!\n" +
+                $"Machine ID: {cert.FullMachineId}\n" +
+                $"Free License: {cert.FreeLicenseId}\n" +
+                $"Private fields encrypted with AES-256-GCM Owner PIN.";
+
+            QrMatrixResult qr = PureManagedQrCodeGenerator.EncodeText(cert.VerificationQrUrl);
+            CertificateQrImage.Source = RenderQrMatrixToBitmap(qr, pixelsPerModule: 4, quietZoneModules: 3);
+
+            StatusFooterText.Text = $"Certificate ready: {cert.FreeLicenseId}";
+            ShowActionToast("Digital Magic Certificate generated");
+        }
+        catch (ArgumentException ex)
+        {
+            ShowActionToast(ex.Message, isWarning: true);
+        }
+        catch (Exception ex)
+        {
+            ShowActionToast($"Certificate error: {ex.Message}", isWarning: true);
+        }
+    }
+
+    private void RenderCertificateBadgePills(IReadOnlyList<string> badgeTitles)
+    {
+        CertCardBadgesPanel.Children.Clear();
+        foreach (string title in badgeTitles)
+        {
+            var badgeBorder = new System.Windows.Controls.Border
+            {
+                Background = CreateBrush("#1F10B981"),
+                BorderBrush = CreateBrush("#4010B981"),
+                BorderThickness = new Thickness(1),
+                CornerRadius = new CornerRadius(4),
+                Padding = new Thickness(6, 2, 6, 2),
+                Margin = new Thickness(0, 0, 5, 4),
+                Child = new System.Windows.Controls.TextBlock
+                {
+                    Text = title,
+                    FontSize = 9.5,
+                    FontWeight = FontWeights.SemiBold,
+                    Foreground = CreateBrush("#34D399")
+                }
+            };
+            CertCardBadgesPanel.Children.Add(badgeBorder);
+        }
+    }
+
+    private static WriteableBitmap RenderQrMatrixToBitmap(QrMatrixResult qr, int pixelsPerModule, int quietZoneModules)
+    {
+        int totalModules = qr.Size + (quietZoneModules * 2);
+        int widthPx = totalModules * pixelsPerModule;
+        int heightPx = widthPx;
+        int stride = widthPx * 4;
+        byte[] pixels = new byte[heightPx * stride];
+
+        // Fill crisp white background
+        for (int i = 0; i < pixels.Length; i += 4)
+        {
+            pixels[i] = 255;     // B
+            pixels[i + 1] = 255; // G
+            pixels[i + 2] = 255; // R
+            pixels[i + 3] = 255; // A
+        }
+
+        for (int r = 0; r < qr.Size; r++)
+        {
+            for (int c = 0; c < qr.Size; c++)
+            {
+                if (!qr.Modules[r, c]) continue;
+                int startY = (r + quietZoneModules) * pixelsPerModule;
+                int startX = (c + quietZoneModules) * pixelsPerModule;
+                for (int dy = 0; dy < pixelsPerModule; dy++)
+                {
+                    int rowOffset = (startY + dy) * stride;
+                    for (int dx = 0; dx < pixelsPerModule; dx++)
+                    {
+                        int idx = rowOffset + ((startX + dx) * 4);
+                        pixels[idx] = 23;      // B (#0F172A deep ink)
+                        pixels[idx + 1] = 23;  // G
+                        pixels[idx + 2] = 15;  // R
+                        pixels[idx + 3] = 255; // A
+                    }
+                }
+            }
+        }
+
+        var bitmap = new WriteableBitmap(widthPx, heightPx, 96, 96, PixelFormats.Bgra32, null);
+        bitmap.WritePixels(new Int32Rect(0, 0, widthPx, heightPx), pixels, stride, 0);
+        bitmap.Freeze();
+        return bitmap;
+    }
+
+    private void OnSaveCertificatePngClick(object sender, RoutedEventArgs e)
+    {
+        if (_lastGeneratedCertificate == null)
+        {
+            ShowActionToast("Generate your certificate first", isWarning: true);
+            return;
+        }
+
+        try
+        {
+            var dlg = new Microsoft.Win32.SaveFileDialog
+            {
+                Title = "Save KIRON PROHORI Digital Protection Certificate",
+                Filter = "PNG Image (*.png)|*.png",
+                FileName = $"KIRON-PROHORI-Certificate-{_lastGeneratedCertificate.FreeLicenseId}.png"
+            };
+            if (dlg.ShowDialog() != true)
+            {
+                return;
+            }
+
+            PrintableCertificateCardBorder.UpdateLayout();
+            double actualW = Math.Max(400, PrintableCertificateCardBorder.ActualWidth);
+            double actualH = Math.Max(260, PrintableCertificateCardBorder.ActualHeight);
+            const double dpiScale = 2.0;
+            var rtb = new RenderTargetBitmap(
+                (int)Math.Ceiling(actualW * dpiScale),
+                (int)Math.Ceiling(actualH * dpiScale),
+                96.0 * dpiScale,
+                96.0 * dpiScale,
+                PixelFormats.Pbgra32);
+            rtb.Render(PrintableCertificateCardBorder);
+
+            var encoder = new PngBitmapEncoder();
+            encoder.Frames.Add(BitmapFrame.Create(rtb));
+            using var fs = new FileStream(dlg.FileName, FileMode.Create, FileAccess.Write, FileShare.None);
+            encoder.Save(fs);
+
+            StatusFooterText.Text = $"Certificate saved: {Path.GetFileName(dlg.FileName)}";
+            ShowActionToast("Certificate PNG saved");
+        }
+        catch (Exception ex)
+        {
+            ShowActionToast($"Save failed: {ex.Message}", isWarning: true);
+        }
+    }
+
+    private void OnCopyCertificateVerifyUrlClick(object sender, RoutedEventArgs e)
+    {
+        if (_lastGeneratedCertificate == null)
+        {
+            ShowActionToast("Generate your certificate first", isWarning: true);
+            return;
+        }
+
+        try
+        {
+            System.Windows.Clipboard.SetText(_lastGeneratedCertificate.VerificationQrUrl);
+            ShowActionToast("Tamper-proof #verify link copied");
+        }
+        catch (Exception ex)
+        {
+            ShowActionToast($"Copy failed: {ex.Message}", isWarning: true);
+        }
     }
 
     private static System.Windows.Media.Color ParseWpfColor(string hex) =>

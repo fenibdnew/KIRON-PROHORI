@@ -1114,6 +1114,12 @@
                                             <TextBlock Text="Rootkit" FontSize="11" FontWeight="SemiBold" Margin="0,4,0,0" />
                                         </StackPanel>
                                     </Button>
+                                    <Button x:Name="OpenCertificateStudioBtn" Click="OnOpenCertificateStudioClick" ToolTip="Optional Digital Magic Certificate, Streak Badges &amp; Tamper-Proof QR" Style="{StaticResource CompactToolTileButtonStyle}">
+                                        <StackPanel HorizontalAlignment="Center">
+                                            <Viewbox Width="18" Height="18"><Canvas Width="24" Height="24"><Path Data="M 5,4 L 19,4 L 19,17 L 5,17 Z M 8,8 L 16,8 M 8,12 L 13,12 M 15,15 L 15,21 L 17.5,19.5 L 20,21 L 20,15" Stroke="{DynamicResource TileIconGlyphBrush}" StrokeThickness="2" StrokeStartLineCap="Round" StrokeLineJoin="Round" /></Canvas></Viewbox>
+                                            <TextBlock Text="Certificate" FontSize="11" FontWeight="SemiBold" Margin="0,4,0,0" />
+                                        </StackPanel>
+                                    </Button>
                                 </WrapPanel>
 
                                 <!-- 5. UPDATES ACTIONS -->
@@ -1465,6 +1471,167 @@
                                         </StackPanel>
                                     </Border>
                                 </UniformGrid>
+                            </StackPanel>
+                        </Border>
+                    </ScrollViewer>
+
+                    <!-- ===================================================================== -->
+                    <!-- VIEW 3B: OPTIONAL DIGITAL MAGIC CERTIFICATE & STREAK BADGES STUDIO    -->
+                    <!-- ===================================================================== -->
+                    <ScrollViewer x:Name="CertificateDedicatedViewPanel" Visibility="Collapsed" VerticalScrollBarVisibility="Auto">
+                        <Border Background="{DynamicResource GlassCardBrush}"
+                                BorderBrush="{DynamicResource GlassBorderBrush}"
+                                BorderThickness="1"
+                                CornerRadius="14"
+                                Padding="20,18"
+                                Effect="{StaticResource FluentGlassShadow}">
+                            <StackPanel>
+                                <DockPanel Margin="0,0,0,16">
+                                    <Button Content="← Tools" Click="OnPrivacyToolsHubClick" Style="{StaticResource ModernActionButtonStyle}" Margin="0,0,12,0" />
+                                    <StackPanel VerticalAlignment="Center">
+                                        <TextBlock Text="Digital Magic Certificate" FontSize="18" FontWeight="Bold" Foreground="{DynamicResource PrimaryTextBrush}" />
+                                        <TextBlock Text="Optional · Zero-Server · AES-256-GCM Owner PIN Vault · Offline QR" FontSize="11" Foreground="{DynamicResource SecondaryTextBrush}" />
+                                    </StackPanel>
+                                </DockPanel>
+
+                                <Grid>
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="1.0*" />
+                                        <ColumnDefinition Width="16" />
+                                        <ColumnDefinition Width="1.35*" />
+                                    </Grid.ColumnDefinitions>
+
+                                    <!-- LEFT: OPTIONAL OWNER INPUTS & AUTO-DETECT -->
+                                    <Border Grid.Column="0"
+                                            Background="{DynamicResource GlassElevatedBrush}"
+                                            BorderBrush="{DynamicResource GlassBorderBrush}"
+                                            BorderThickness="1"
+                                            CornerRadius="12"
+                                            Padding="16">
+                                        <StackPanel>
+                                            <TextBlock Text="Owner Profile (Optional)" FontSize="12" FontWeight="Bold" Foreground="#059669" Margin="0,0,0,10" />
+
+                                            <TextBlock Text="Full Name" FontSize="11" FontWeight="SemiBold" Foreground="{DynamicResource SecondaryTextBrush}" Margin="0,0,0,3" />
+                                            <TextBox x:Name="CertFullNameTextBox" Padding="8,6" FontSize="12" Margin="0,0,0,8" />
+
+                                            <TextBlock Text="Mobile Number (Masked in Public QR)" FontSize="11" FontWeight="SemiBold" Foreground="{DynamicResource SecondaryTextBrush}" Margin="0,0,0,3" />
+                                            <TextBox x:Name="CertMobileTextBox" Padding="8,6" FontSize="12" Margin="0,0,0,8" />
+
+                                            <TextBlock Text="Address (AES-256-GCM PIN Locked)" FontSize="11" FontWeight="SemiBold" Foreground="{DynamicResource SecondaryTextBrush}" Margin="0,0,0,3" />
+                                            <TextBox x:Name="CertAddressTextBox" Padding="8,6" FontSize="12" Margin="0,0,0,8" />
+
+                                            <TextBlock Text="Country" FontSize="11" FontWeight="SemiBold" Foreground="{DynamicResource SecondaryTextBrush}" Margin="0,0,0,3" />
+                                            <TextBox x:Name="CertCountryTextBox" Text="Bangladesh" Padding="8,6" FontSize="12" Margin="0,0,0,8" />
+
+                                            <TextBlock Text="Owner Privacy PIN (4–6 digits)" FontSize="11" FontWeight="SemiBold" Foreground="{DynamicResource SecondaryTextBrush}" Margin="0,0,0,3" />
+                                            <PasswordBox x:Name="CertOwnerPinBox" MaxLength="6" Padding="8,6" FontSize="12" Margin="0,0,0,12" />
+
+                                            <Button x:Name="DetectGenerateCertificateBtn"
+                                                    Content="Detect &amp; Generate Certificate"
+                                                    Click="OnDetectAndGenerateCertificateClick"
+                                                    Style="{StaticResource PrimaryFluentCtaButtonStyle}"
+                                                    HorizontalAlignment="Stretch"
+                                                    Padding="12,9"
+                                                    FontSize="12.5" />
+
+                                            <Border Background="#1410B981" BorderBrush="#3310B981" BorderThickness="1" CornerRadius="8" Padding="10" Margin="0,12,0,0">
+                                                <TextBlock x:Name="CertAutoDetectedSummaryText"
+                                                           Text="Click Detect &amp; Generate to auto-detect Machine ID, Install Timestamp, Free License ID, and Daily Checkpoints."
+                                                           FontSize="11"
+                                                           Foreground="{DynamicResource PrimaryTextBrush}"
+                                                           TextWrapping="Wrap" />
+                                            </Border>
+                                        </StackPanel>
+                                    </Border>
+
+                                    <!-- RIGHT: SLEEK DIGITAL MAGIC CERTIFICATE CARD & PNG EXPORT -->
+                                    <StackPanel Grid.Column="2">
+                                        <Border x:Name="PrintableCertificateCardBorder"
+                                                Background="#0B1320"
+                                                BorderBrush="#10B981"
+                                                BorderThickness="2"
+                                                CornerRadius="14"
+                                                Padding="20">
+                                            <StackPanel>
+                                                <!-- Certificate Header -->
+                                                <DockPanel Margin="0,0,0,14">
+                                                    <Border Width="44" Height="44" CornerRadius="10" Background="#1F10B981" BorderBrush="#4010B981" BorderThickness="1" Margin="0,0,12,0">
+                                                        <Image Source="pack://application:,,,/Assets/kp-logo.png"
+                                                               Width="32" Height="32"
+                                                               HorizontalAlignment="Center" VerticalAlignment="Center"
+                                                               RenderOptions.BitmapScalingMode="HighQuality"
+                                                               SnapsToDevicePixels="True" />
+                                                    </Border>
+                                                    <StackPanel VerticalAlignment="Center">
+                                                        <TextBlock Text="KIRON PROHORI · DIGITAL PROTECTION CERTIFICATE" FontSize="10.5" FontWeight="Bold" Foreground="#34D399" />
+                                                        <TextBlock x:Name="CertCardHolderNameText" Text="Protected Device Owner" FontSize="17" FontWeight="Bold" Foreground="#F8FAFC" />
+                                                        <TextBlock x:Name="CertCardCountryText" Text="Bangladesh · Free Forever (MIT)" FontSize="11" Foreground="#94A3B8" />
+                                                    </StackPanel>
+                                                </DockPanel>
+
+                                                <!-- Details + QR Grid -->
+                                                <Grid>
+                                                    <Grid.ColumnDefinitions>
+                                                        <ColumnDefinition Width="*" />
+                                                        <ColumnDefinition Width="12" />
+                                                        <ColumnDefinition Width="146" />
+                                                    </Grid.ColumnDefinitions>
+
+                                                    <StackPanel Grid.Column="0">
+                                                        <Border Background="#111C2E" BorderBrush="#1E293B" BorderThickness="1" CornerRadius="8" Padding="10" Margin="0,0,0,8">
+                                                            <StackPanel>
+                                                                <TextBlock Text="AUTO FREE LICENSE ID" FontSize="9.5" FontWeight="Bold" Foreground="#64748B" />
+                                                                <TextBlock x:Name="CertCardLicenseIdText" Text="KP-FREE-XXXX-XXXX" FontSize="13.5" FontWeight="Bold" FontFamily="Consolas" Foreground="#34D399" Margin="0,2,0,4" />
+                                                                <TextBlock x:Name="CertCardInstallDateText" Text="Installed: Auto-detecting..." FontSize="10.5" FontFamily="Consolas" Foreground="#CBD5E1" />
+                                                                <TextBlock x:Name="CertCardMaskedMachineText" Text="Machine: KP-MCH-********" FontSize="10.5" FontFamily="Consolas" Foreground="#CBD5E1" Margin="0,2,0,0" />
+                                                                <TextBlock x:Name="CertCardMaskedMobileText" Text="Mobile: +880 18***000" FontSize="10.5" FontFamily="Consolas" Foreground="#CBD5E1" Margin="0,2,0,0" />
+                                                            </StackPanel>
+                                                        </Border>
+
+                                                        <Border Background="#111C2E" BorderBrush="#1E293B" BorderThickness="1" CornerRadius="8" Padding="10" Margin="0,0,0,8">
+                                                            <StackPanel>
+                                                                <TextBlock Text="CONTINUOUS PROTECTION STREAK" FontSize="9.5" FontWeight="Bold" Foreground="#64748B" />
+                                                                <TextBlock x:Name="CertCardStreakSummaryText" Text="0y · 0m · 0w · 1d  (1 Daily Checkpoint)" FontSize="12.5" FontWeight="Bold" FontFamily="Consolas" Foreground="#F8FAFC" Margin="0,2,0,6" />
+                                                                <WrapPanel x:Name="CertCardBadgesPanel" Orientation="Horizontal" />
+                                                            </StackPanel>
+                                                        </Border>
+                                                    </StackPanel>
+
+                                                    <!-- Offline Pure-Managed QR Code -->
+                                                    <Border Grid.Column="2" Background="#FFFFFF" CornerRadius="10" Padding="8" VerticalAlignment="Top" HorizontalAlignment="Center">
+                                                        <StackPanel HorizontalAlignment="Center">
+                                                            <Image x:Name="CertificateQrImage"
+                                                                   Width="126" Height="126"
+                                                                   RenderOptions.BitmapScalingMode="NearestNeighbor"
+                                                                   SnapsToDevicePixels="True" />
+                                                            <TextBlock Text="SCAN TO VERIFY" FontSize="8.5" FontWeight="Bold" Foreground="#0F172A" HorizontalAlignment="Center" Margin="0,4,0,0" />
+                                                        </StackPanel>
+                                                    </Border>
+                                                </Grid>
+
+                                                <TextBlock Text="Tamper-Proof Signed QR · Private Data Locked with Owner PIN (AES-256-GCM)"
+                                                           FontSize="9.5"
+                                                           Foreground="#64748B"
+                                                           Margin="0,6,0,0" />
+                                            </StackPanel>
+                                        </Border>
+
+                                        <WrapPanel Orientation="Horizontal" Margin="0,12,0,0">
+                                            <Button x:Name="SaveCertificatePngBtn"
+                                                    Content="Save Certificate (PNG)"
+                                                    Click="OnSaveCertificatePngClick"
+                                                    Style="{StaticResource PrimaryFluentCtaButtonStyle}"
+                                                    Padding="14,8"
+                                                    FontSize="12"
+                                                    Margin="0,0,8,0" />
+                                            <Button x:Name="CopyCertificateVerifyUrlBtn"
+                                                    Content="Copy Verify Link"
+                                                    Click="OnCopyCertificateVerifyUrlClick"
+                                                    Style="{StaticResource ModernActionButtonStyle}"
+                                                    Margin="0,0,8,0" />
+                                        </WrapPanel>
+                                    </StackPanel>
+                                </Grid>
                             </StackPanel>
                         </Border>
                     </ScrollViewer>
